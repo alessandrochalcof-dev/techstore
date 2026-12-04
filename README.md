@@ -2,6 +2,7 @@
 
 E-commerce distribuido y orientado a eventos (curso "Desarrollo de Aplicaciones Web").
 Contexto completo y reglas del proyecto: [CLAUDE.md](CLAUDE.md). Decisiones: [docs/decisiones.md](docs/decisiones.md).
+Seguridad: [docs/seguridad.md](docs/seguridad.md). Reporte final (requisitos → dónde se cumplen): [docs/reporte-final.md](docs/reporte-final.md).
 
 ## Requisitos
 
@@ -13,11 +14,17 @@ Contexto completo y reglas del proyecto: [CLAUDE.md](CLAUDE.md). Decisiones: [do
 
 ```bash
 cp .env.example .env   # ajusta las contraseñas
+make certs             # CA local + un certificado por componente (infra/certs, no se versiona)
 make up                # construye y levanta todo; espera a que cada servicio esté sano
 make seed              # 30 productos y su stock (idempotente); los usuarios vienen del realm de Keycloak
 ```
 
-Abre https://localhost (importa `infra/certs/ca.crt` como CA de confianza) e inicia sesión con un usuario de prueba, o regístrate.
+1. Importa `infra/certs/ca.crt` como **CA de confianza** en tu navegador o sistema (solo
+   desarrollo; sin ella el navegador mostrará el aviso de certificado).
+2. Abre **https://localhost** (http://localhost redirige) e inicia sesión con un usuario de
+   prueba: el login y el registro ocurren en Keycloak (https://localhost:8180).
+
+`make up` también genera los certificados si faltan.
 `docker compose up` desde la raíz también funciona (incluye `infra/docker-compose.yml`).
 Para empezar de cero (borra BD, colas y Grafana): `make clean && make up && make seed`.
 
@@ -265,36 +272,40 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
 
 ## Comandos
 
-| Comando      | Qué hace                                                                                                         |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `make up`    | Construye y levanta todo el stack y espera a que esté sano                                                       |
-| `make down`  | Detiene los contenedores (conserva volúmenes)                                                                    |
-| `make clean` | `docker compose down -v`: borra también los volúmenes (`make down -v` no sirve: make toma `-v` como `--version`) |
-| `make seed`  | Usuarios de prueba, 30 productos y su stock (idempotente)                                                        |
-| `make test`  | Unitarias + contrato + integración + e2e; requiere `make up` y `make seed`                                       |
-| `make e2e`   | Solo las e2e contra el stack levantado                                                                           |
-| `make load`  | Prueba de carga k6 sobre `POST /api/orders`                                                                      |
-| `make logs`  | Sigue los logs de todos los contenedores                                                                         |
+| Comando         | Qué hace                                                                                                         |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `make certs`    | Crea la CA local y los certificados que falten o caduquen (idempotente)                                          |
+| `make up`       | Construye y levanta todo el stack y espera a que esté sano                                                       |
+| `make down`     | Detiene los contenedores (conserva volúmenes)                                                                    |
+| `make clean`    | `docker compose down -v`: borra también los volúmenes (`make down -v` no sirve: make toma `-v` como `--version`) |
+| `make seed`     | 30 productos y su stock (idempotente); los usuarios vienen del realm                                             |
+| `make test`     | Unitarias + contrato + integración + e2e; requiere `make up` y `make seed`                                       |
+| `make e2e`      | Solo las e2e contra el stack levantado (incluye las de seguridad)                                                |
+| `make security` | Solo las pruebas de seguridad (WAF, HTTPS, JWT, puertos, TLS)                                                    |
+| `make load`     | Prueba de carga k6 sobre `POST /api/orders`                                                                      |
+| `make logs`     | Sigue los logs de todos los contenedores                                                                         |
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
 
 ## Pruebas
 
-| Nivel       | Qué cubre                                                                                                                                                                                                                                                            | Cómo                                              |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Unitarias   | Servicios, guards, saga, reintentos/DLQ, métricas, frontend (Vitest/Jest/`go test`)                                                                                                                                                                                  | `pnpm test`                                       |
-| Contrato    | Esquemas de eventos de `packages/contracts`: cada consumer (Order, Payment, Notification y el de Go en Inventory) acepta los ejemplos publicados y rechaza como error permanente los que rompen el contrato; los producers (Order, Inventory) emiten eventos válidos | dentro de `pnpm test`                             |
-| Integración | Cada servicio con su Postgres/RabbitMQ/Redis reales (Testcontainers)                                                                                                                                                                                                 | `pnpm --filter @techstore/<svc> test:integration` |
-| E2E         | Saga vía Kong; observabilidad (traza única, métricas, logs); navegador con Playwright: registro → compra CONFIRMED, stock insuficiente → CANCELLED, remotes caídos (catálogo, carrito, pedidos) sin tumbar el resto                                                  | `make e2e`                                        |
-| Carga       | k6 sobre `POST /api/orders` (umbrales: p95 < 500 ms, sin 5xx)                                                                                                                                                                                                        | `make load`                                       |
+| Nivel       | Qué cubre                                                                                                                                                                                                                                                                                                             | Cómo                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Unitarias   | Servicios, guards, saga, reintentos/DLQ, métricas, frontend (Vitest/Jest/`go test`)                                                                                                                                                                                                                                   | `pnpm test`                                       |
+| Contrato    | Esquemas de eventos de `packages/contracts`: cada consumer (Order, Payment, Notification y el de Go en Inventory) acepta los ejemplos publicados y rechaza como error permanente los que rompen el contrato; los producers (Order, Inventory) emiten eventos válidos                                                  | dentro de `pnpm test`                             |
+| Integración | Cada servicio con su Postgres/RabbitMQ/Redis reales (Testcontainers)                                                                                                                                                                                                                                                  | `pnpm --filter @techstore/<svc> test:integration` |
+| E2E         | Saga vía WAF y Kong; login y registro en Keycloak (Playwright); observabilidad (traza única, métricas, logs); navegador con Playwright: registro → compra CONFIRMED, stock insuficiente → CANCELLED, remotes caídos (catálogo, carrito, pedidos) sin tumbar el resto                                                  | `make e2e`                                        |
+| Seguridad   | `security.e2e.mjs`: SQLi/XSS → 403 del WAF, métodos no usados → 405, cuerpo > 1 MiB → 413, HTTP → HTTPS, cabeceras (HSTS, CSP…), token expirado/manipulado/otra clave/otro realm → 401, ningún puerto interno abierto. `tls.e2e.mjs`: Postgres, RabbitMQ, gRPC y HTTPS internos rechazan clientes sin la CA o sin TLS | `make security`                                   |
+| Carga       | k6 sobre `POST /api/orders` (umbrales: p95 < 500 ms, sin 5xx)                                                                                                                                                                                                                                                         | `make load`                                       |
 
 - Playwright: la primera vez, `pnpm --filter @techstore/e2e exec playwright install chromium`.
 - Contratos para otros lenguajes: `pnpm --filter @techstore/contracts export` regenera
   `packages/contracts/schemas/*.json` (JSON Schema) y `fixtures/`; la prueba de contrato falla si
   quedan desactualizados respecto a los esquemas Zod.
 - **CI** (`.github/workflows/ci.yml`): lint + tipos + formato, unitarias y de contrato,
-  integración por servicio (matriz), build de las 10 imágenes (caché de buildx) y, si todo pasa,
-  E2E con el stack completo y una carga corta de k6.
+  integración por servicio (matriz), build de las imágenes (caché de buildx) y, si todo pasa,
+  `make certs`, el stack completo, las pruebas de seguridad, las E2E (login por Keycloak) y una
+  carga corta de k6.
 
 ### Carga con k6 y escalado horizontal
 

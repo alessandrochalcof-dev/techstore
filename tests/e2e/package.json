@@ -10,7 +10,8 @@
     "e2e:shop": "node --test --test-timeout=120000 shop.e2e.mjs",
     "e2e:observability": "node --test --test-timeout=120000 observability.e2e.mjs",
     "e2e:tls": "node --test --test-timeout=60000 tls.e2e.mjs",
-    "e2e:security": "node --test --test-timeout=60000 security.e2e.mjs"
+    "e2e:security": "node --test --test-timeout=60000 security.e2e.mjs",
+    "e2e:security-tls": "node --test --test-concurrency=1 --test-timeout=60000 security.e2e.mjs tls.e2e.mjs"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.12.5",

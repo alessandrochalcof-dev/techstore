@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e seed logs ps check-dbs proto load
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load
 
 .env:
 	cp .env.example .env
@@ -38,6 +38,10 @@ test:
 e2e:
 	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt pnpm --filter @techstore/e2e e2e
 
+# Pruebas de seguridad: WAF (SQLi/XSS, métodos, tamaño), HTTPS y cabeceras, JWT rechazados,
+# puertos internos cerrados y TLS (Postgres/RabbitMQ/gRPC/HTTPS sin la CA correcta).
+security:
+	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt pnpm --filter @techstore/e2e e2e:security-tls
 # 30 productos y su stock (idempotente). Los usuarios de prueba los crea Keycloak (realm importado).
 seed: .env
 	$(COMPOSE) exec -T catalog /catalog seed
