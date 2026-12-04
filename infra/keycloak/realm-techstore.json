@@ -1,0 +1,156 @@
+{
+  "realm": "techstore",
+  "displayName": "TechStore",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "verifyEmail": false,
+  "bruteForceProtected": true,
+  "failureFactor": 10,
+  "defaultSignatureAlgorithm": "RS256",
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "passwordPolicy": "length(8)",
+  "internationalizationEnabled": true,
+  "supportedLocales": ["es", "en"],
+  "defaultLocale": "es",
+  "roles": {
+    "realm": [
+      {
+        "name": "offline_access",
+        "description": "Acceso sin conexión (rol estándar de Keycloak)"
+      },
+      {
+        "name": "uma_authorization",
+        "description": "Autorización UMA (rol estándar de Keycloak)"
+      },
+      {
+        "name": "customer",
+        "description": "Cliente de la tienda"
+      },
+      {
+        "name": "admin",
+        "description": "Administrador del catálogo"
+      },
+      {
+        "name": "default-roles-techstore",
+        "description": "Roles de todo usuario nuevo (incluido el registro)",
+        "composite": true,
+        "composites": {
+          "realm": ["offline_access", "uma_authorization", "customer"]
+        }
+      }
+    ]
+  },
+  "defaultRole": {
+    "name": "default-roles-techstore"
+  },
+  "clients": [
+    {
+      "clientId": "techstore-web",
+      "name": "TechStore (navegador)",
+      "description": "Cliente público del Shell: Authorization Code + PKCE (S256)",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "redirectUris": ["${SHELL_PUBLIC_URL}/*"],
+      "webOrigins": ["${SHELL_PUBLIC_URL}"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${SHELL_PUBLIC_URL}/*",
+        "access.token.signed.response.alg": "RS256",
+        "id.token.signed.response.alg": "RS256"
+      },
+      "defaultClientScopes": ["web-origins", "profile", "roles", "email", "basic"],
+      "optionalClientScopes": ["offline_access"],
+      "protocolMappers": [
+        {
+          "name": "audience techstore-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "techstore-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "techstore-tests",
+      "name": "TechStore (pruebas automáticas)",
+      "description": "Cliente confidencial solo para pruebas e2e y k6: password grant con secreto del .env",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KEYCLOAK_TESTS_CLIENT_SECRET}",
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "access.token.signed.response.alg": "RS256"
+      },
+      "defaultClientScopes": ["profile", "roles", "email", "basic"],
+      "protocolMappers": [
+        {
+          "name": "audience techstore-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "techstore-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "${ADMIN_EMAIL}",
+      "email": "${ADMIN_EMAIL}",
+      "emailVerified": true,
+      "firstName": "Admin",
+      "lastName": "TechStore",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${ADMIN_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["default-roles-techstore", "admin"]
+    },
+    {
+      "username": "${CUSTOMER_EMAIL}",
+      "email": "${CUSTOMER_EMAIL}",
+      "emailVerified": true,
+      "firstName": "Cliente",
+      "lastName": "Demo",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${CUSTOMER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["default-roles-techstore"]
+    }
+  ]
+}

@@ -7,7 +7,7 @@ scrape_configs:
   # Descubrimiento por DNS de Docker: con `--scale order=3` se recogen las tres réplicas.
   - job_name: services
     dns_sd_configs:
-      - names: [auth, order, payment, notification]
+      - names: [order, payment, notification]
         type: A
         port: 3000
         refresh_interval: 15s

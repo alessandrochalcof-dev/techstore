@@ -5,23 +5,20 @@ _transform: true
 # (gateway/docker-entrypoint.sh) con variables de entorno: aquí no hay secretos.
 
 services:
-  - name: auth-service
-    url: http://auth:3000
+  # Identidad: Keycloak emite los tokens (OIDC). Kong solo expone el perfil del usuario
+  # autenticado (userinfo); el login y el registro ocurren en las páginas de Keycloak.
+  - name: keycloak-userinfo
+    url: http://keycloak:8080/realms/${KEYCLOAK_REALM}/protocol/openid-connect/userinfo
     connect_timeout: 5000
     read_timeout: 15000
     routes:
-      # Públicas: registro, login, refresh y Swagger.
-      - name: auth-public
-        paths: ['/api/auth']
-        strip_path: false
+      - name: auth-me
+        paths: ['/api/auth/me']
+        methods: [GET, OPTIONS]
+        strip_path: true
         plugins:
           - name: rate-limiting
             config: { minute: ${AUTH_RATE_LIMIT_PER_MINUTE}, policy: local, limit_by: ip }
-      # Protegidas: el plugin jwt valida firma, exp e issuer antes de llegar al servicio.
-      - name: auth-protected
-        paths: ['/api/auth/me', '/api/auth/users']
-        strip_path: false
-        plugins:
           - name: jwt
             config:
               key_claim_name: iss
@@ -98,12 +95,14 @@ services:
         paths: ['/techstore.inventory.v1.InventoryService/CheckStock']
         strip_path: false
 
+# El plugin jwt busca el consumer por el claim `iss` y verifica la firma RS256 con la clave
+# pública del realm, que el entrypoint descarga de Keycloak al arrancar (Kong OSS no lee JWKS).
 consumers:
-  - username: techstore-auth
+  - username: keycloak-techstore
     jwt_secrets:
-      - key: ${JWT_ISSUER}
-        algorithm: HS256
-        secret: ${JWT_SECRET}
+      - key: ${KEYCLOAK_ISSUER}
+        algorithm: RS256
+        rsa_public_key: "${KEYCLOAK_PUBLIC_KEY_PEM}"
 
 plugins:
   - name: correlation-id

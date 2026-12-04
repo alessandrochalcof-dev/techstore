@@ -14,61 +14,81 @@ Contexto completo y reglas del proyecto: [CLAUDE.md](CLAUDE.md). Decisiones: [do
 ```bash
 cp .env.example .env   # ajusta las contraseñas
 make up                # construye y levanta todo; espera a que cada servicio esté sano
-make seed              # admin, cliente, 30 productos y su stock (idempotente)
+make seed              # 30 productos y su stock (idempotente); los usuarios vienen del realm de Keycloak
 ```
 
 Abre http://localhost:3000 e inicia sesión con un usuario de prueba, o regístrate.
 `docker compose up` desde la raíz también funciona (incluye `infra/docker-compose.yml`).
 Para empezar de cero (borra BD, colas y Grafana): `make clean && make up && make seed`.
 
-### Usuarios de prueba (`make seed`)
+> **Migración a Keycloak (una sola vez)**: la base `auth_db` se reemplazó por `keycloak_db`, y
+> `infra/postgres/init-databases.sh` solo se ejecuta cuando el volumen de Postgres está vacío.
+> Si ya tenías el stack levantado, borra los volúmenes una vez: `make clean` (equivale a
+> `docker compose down -v`; `make down -v` no sirve porque make toma `-v` como `--version`) y
+> luego `make up && make seed`.
+
+### Usuarios de prueba (realm `techstore` de Keycloak)
 
 | Rol      | Email                   | Contraseña (`.env.example`) |
 | -------- | ----------------------- | --------------------------- |
 | admin    | `admin@techstore.dev`   | `change_me_admin`           |
 | customer | `cliente@techstore.dev` | `change_me_cliente`         |
 
-Se toman de `ADMIN_*` y `CUSTOMER_*` del `.env`. Pagos de prueba: `tok_visa` aprueba,
+Los crea Keycloak al importar `infra/keycloak/realm-techstore.json` con `ADMIN_*` y `CUSTOMER_*` del `.env`. Pagos de prueba: `tok_visa` aprueba,
 `tok_chargeDeclined` y `tok_insufficientFunds` rechazan (en el checkout, «Visa de prueba» /
 «Tarjeta rechazada»). La _PlayStation 5 Slim_ tiene 1 unidad para provocar el caso CANCELLED.
 
 ### URLs
 
-| Servicio                | URL / puerto                                         |
-| ----------------------- | ---------------------------------------------------- |
-| **Tienda (Shell)**      | http://localhost:3000                                |
-| Remotes Catálogo        | http://localhost:3001 (`remoteEntry.js`)             |
-| Remote Carrito          | http://localhost:3002 (`remoteEntry.js`)             |
-| Remote Pedidos          | http://localhost:3003 (`remoteEntry.js`)             |
-| **API Gateway (Kong)**  | http://localhost:8000/api · gRPC `localhost:9080`    |
-| Swagger de Auth         | http://localhost:8000/api/auth/docs                  |
-| **Grafana**             | http://localhost:3300 (`GRAFANA_ADMIN_*` del `.env`) |
-| **Jaeger** (trazas)     | http://localhost:16686                               |
-| Prometheus              | http://localhost:9090                                |
-| **RabbitMQ Management** | http://localhost:15672 (`RABBITMQ_*` del `.env`)     |
-| PostgreSQL 16           | `localhost:5432`                                     |
-| RabbitMQ (AMQP)         | `localhost:5672`                                     |
-| Redis                   | `localhost:6379`                                     |
+| Servicio                | URL / puerto                                                            |
+| ----------------------- | ----------------------------------------------------------------------- |
+| **Tienda (Shell)**      | http://localhost:3000                                                   |
+| Remotes Catálogo        | http://localhost:3001 (`remoteEntry.js`)                                |
+| Remote Carrito          | http://localhost:3002 (`remoteEntry.js`)                                |
+| Remote Pedidos          | http://localhost:3003 (`remoteEntry.js`)                                |
+| **API Gateway (Kong)**  | http://localhost:8000/api · gRPC `localhost:9080`                       |
+| Keycloak (OIDC)         | http://localhost:8180 · consola `/admin` (`KEYCLOAK_ADMIN*` del `.env`) |
+| **Grafana**             | http://localhost:3300 (`GRAFANA_ADMIN_*` del `.env`)                    |
+| **Jaeger** (trazas)     | http://localhost:16686                                                  |
+| Prometheus              | http://localhost:9090                                                   |
+| **RabbitMQ Management** | http://localhost:15672 (`RABBITMQ_*` del `.env`)                        |
+| PostgreSQL 16           | `localhost:5432`                                                        |
+| RabbitMQ (AMQP)         | `localhost:5672`                                                        |
+| Redis                   | `localhost:6379`                                                        |
 
 Los microservicios no publican puertos: solo se llega a ellos a través de Kong. Arquitectura,
 secuencia de «Comprar», eventos y datos: [docs/arquitectura.md](docs/arquitectura.md).
 
-## Auth vía API Gateway (Kong, puerto 8000)
+## Identidad: Keycloak (OIDC)
+
+Keycloak reemplaza al Auth Service propio. Al arrancar importa el realm `techstore`
+(`infra/keycloak/realm-techstore.json`): roles `customer` (por defecto, también en el registro) y
+`admin`, registro habilitado con el email como usuario, tokens **RS256** con audiencia
+`techstore-api` y dos clientes:
+
+- `techstore-web`: público, Authorization Code + PKCE (S256), redirecciones al Shell.
+- `techstore-tests`: confidencial y con _password grant_, **solo** para pruebas automáticas y k6
+  (secreto `KEYCLOAK_TESTS_CLIENT_SECRET`).
 
 ```bash
-curl -X POST localhost:8000/api/auth/register -H 'Content-Type: application/json' \
-  -d '{"email":"ana@techstore.dev","password":"Secreta123!"}'
-curl -X POST localhost:8000/api/auth/login -H 'Content-Type: application/json' \
-  -d '{"email":"ana@techstore.dev","password":"Secreta123!"}'      # → accessToken, refreshToken
-curl localhost:8000/api/auth/me -H "Authorization: Bearer <accessToken>"
-curl -X POST localhost:8000/api/auth/refresh -H 'Content-Type: application/json' \
-  -d '{"refreshToken":"<refreshToken>"}'
+set -a; . ./.env; set +a
+TOKEN=$(curl -s localhost:8180/realms/techstore/protocol/openid-connect/token \
+  -d grant_type=password -d client_id=techstore-tests -d client_secret=$KEYCLOAK_TESTS_CLIENT_SECRET \
+  -d username=$CUSTOMER_EMAIL -d password=$CUSTOMER_PASSWORD -d scope=openid | jq -r .access_token)
+curl localhost:8000/api/auth/me -H "Authorization: Bearer $TOKEN"   # 200: perfil (userinfo de Keycloak)
+curl -i localhost:8000/api/auth/me                                    # 401 (lo corta Kong)
 ```
 
-- Sin token, `/api/auth/me` responde **401** (lo corta Kong). `/api/auth/users` exige rol `admin` (**403** para customers).
-- Rate limit: 20 req/min por IP en `/api/auth/*` y 300 req/min global → **429**.
-- `make seed` crea el admin con `ADMIN_EMAIL` / `ADMIN_PASSWORD` del `.env`.
-- Swagger: http://localhost:8000/api/auth/docs · Health: `GET /health` dentro de la red de Docker.
+- `iss` es siempre `KEYCLOAK_PUBLIC_URL/realms/techstore` (hostname fijo), tanto para el navegador
+  como para los servicios, que leen la JWKS por la red interna (`http://keycloak:8080`).
+- Kong valida firma RS256, `iss` (consumer) y `exp` con la clave pública del realm, que su
+  entrypoint descarga de Keycloak al arrancar. Si se rota la clave del realm, reinicia Kong.
+- `packages/auth-nest` (`KeycloakAuthModule`, `JwtAuthGuard`, `RolesGuard`, `@Roles`,
+  `@AllowQueryToken`) y `packages/auth-go` (`Validator.Require(roles...)`) validan el token en
+  los servicios contra la JWKS (firma, `iss`, `aud`, `exp`, roles de `realm_access`).
+- **Estado de la migración**: los servicios y el Shell aún usan el JWT HS256 anterior; se conectan
+  a Keycloak en el siguiente paso. Mientras tanto, las rutas protegidas de los servicios
+  responden 401 con tokens de Keycloak y las e2e no pasan.
 
 ## Catálogo vía Kong
 
@@ -84,7 +104,7 @@ curl -X POST localhost:8000/api/products -H "Authorization: Bearer <token admin>
 
 - Crear, editar (`PUT`) y borrar exige JWT (Kong → **401** sin token) y rol `admin` (servicio → **403** para clientes).
 - Listados y detalle se cachean en Redis; cualquier escritura los invalida.
-- `make seed` crea el admin y el cliente del `.env` y 30 productos (idempotente).
+- `make seed` crea 30 productos y su stock (idempotente).
 - Si cambias `gateway/kong.yml`: `docker compose --env-file .env -f infra/docker-compose.yml restart kong`.
 
 ## Pedidos y saga (Order + Inventory)
@@ -264,13 +284,13 @@ make load RATE=4 DURATION=2m
 
 ```
 apps/       shell, mfe-catalog, mfe-cart, mfe-orders
-services/   auth, catalog, inventory, order, payment, notification
+services/   catalog, inventory, order, payment, notification
 gateway/    Kong DB-less
-packages/   contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui, session
+packages/   auth-nest y auth-go (validación de tokens de Keycloak), contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui, session
 tests/e2e/  saga (vía Kong), observabilidad y navegador (Playwright) contra el stack
 tests/load/ script k6 de POST /api/orders
 .github/    CI (GitHub Actions)
-infra/      docker-compose, init de Postgres, Dockerfiles comunes (NestJS y SPA), nginx y
+infra/      docker-compose, keycloak (realm), certs (CA de desarrollo), init de Postgres, Dockerfiles comunes (NestJS y SPA), nginx y
             observabilidad (Prometheus, Grafana provisionado, plugins de RabbitMQ)
 docs/       decisiones y documentación
 ```

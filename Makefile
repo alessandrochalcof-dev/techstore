@@ -27,7 +27,6 @@ clean:
 test:
 	pnpm install --frozen-lockfile
 	pnpm turbo run test
-	set -a && . ./.env && set +a && pnpm --filter @techstore/auth test:e2e
 	pnpm --filter @techstore/catalog test:integration
 	pnpm --filter @techstore/inventory test:integration
 	pnpm --filter @techstore/order test:integration
@@ -39,9 +38,8 @@ test:
 e2e:
 	set -a && . ./.env && set +a && pnpm --filter @techstore/e2e e2e
 
-# 1 admin, 1 cliente, 30 productos y su stock (idempotente).
+# 30 productos y su stock (idempotente). Los usuarios de prueba los crea Keycloak (realm importado).
 seed: .env
-	$(COMPOSE) exec -T auth node dist/seed.js
 	$(COMPOSE) exec -T catalog /catalog seed
 	$(COMPOSE) exec -T inventory /inventory seed
 
