@@ -2,12 +2,13 @@
   "name": "@techstore/e2e",
   "version": "1.0.0",
   "private": true,
-  "description": "Pruebas end-to-end contra el stack levantado: saga Comprar (v\u00eda Kong) y frontend (Playwright)",
+  "description": "Pruebas end-to-end contra el stack levantado: saga (v\u00eda Kong), frontend (Playwright) y observabilidad",
   "scripts": {
-    "e2e": "node --test --test-concurrency=1 --test-timeout=120000 saga.e2e.mjs shop.e2e.mjs frontend.e2e.mjs",
+    "e2e": "node --test --test-concurrency=1 --test-timeout=120000 saga.e2e.mjs observability.e2e.mjs shop.e2e.mjs frontend.e2e.mjs",
     "e2e:saga": "node --test --test-timeout=90000 saga.e2e.mjs",
     "e2e:frontend": "node --test --test-timeout=90000 frontend.e2e.mjs",
-    "e2e:shop": "node --test --test-timeout=120000 shop.e2e.mjs"
+    "e2e:shop": "node --test --test-timeout=120000 shop.e2e.mjs",
+    "e2e:observability": "node --test --test-timeout=120000 observability.e2e.mjs"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.12.5",

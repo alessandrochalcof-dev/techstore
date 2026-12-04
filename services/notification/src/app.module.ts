@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DynamicModule, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import { TerminusModule } from '@nestjs/terminus';
-import { JwtGuardModule, MessagingModule } from '@techstore/nest-common';
+import { JwtGuardModule, MessagingModule, MetricsModule } from '@techstore/nest-common';
 import Redis from 'ioredis';
 import { LoggerModule } from 'nestjs-pino';
 import { AppConfig, CONFIG, REDIS, loadConfig } from './config';
@@ -29,12 +29,13 @@ export class AppModule implements OnApplicationShutdown {
             },
             customProps: (req) => ({ correlationId: req.id }),
             redact: ['req.headers.authorization', 'req.query.access_token'],
-            autoLogging: { ignore: (req) => req.url === '/health' },
+            autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/metrics' },
           },
         }),
         MessagingModule.forRoot(config.messaging),
         JwtGuardModule.forRoot(config.jwt),
         TerminusModule,
+        MetricsModule.forRoot('notification'),
       ],
       controllers: [NotificationsController, HealthController],
       providers: [

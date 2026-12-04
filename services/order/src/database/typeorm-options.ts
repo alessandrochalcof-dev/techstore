@@ -4,6 +4,7 @@ import { Order, OrderItem } from '../orders/order.entity';
 import { OutboxEvent, ProcessedEvent } from '@techstore/nest-common';
 import { CreateOrders1733356800000 } from './migrations/1733356800000-CreateOrders';
 import { AddShippingAddress1764806400000 } from './migrations/1764806400000-AddShippingAddress';
+import { AddOutboxTraceContext1764892800000 } from './migrations/1764892800000-AddOutboxTraceContext';
 
 export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
   return {
@@ -14,7 +15,11 @@ export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
     password: db.password,
     database: db.name,
     entities: [Order, OrderItem, OutboxEvent, ProcessedEvent],
-    migrations: [CreateOrders1733356800000, AddShippingAddress1764806400000],
+    migrations: [
+      CreateOrders1733356800000,
+      AddShippingAddress1764806400000,
+      AddOutboxTraceContext1764892800000,
+    ],
     migrationsRun: true,
     synchronize: false,
   };

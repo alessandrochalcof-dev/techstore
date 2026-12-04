@@ -1,3 +1,4 @@
+import { MetricsModule } from '@techstore/nest-common';
 import { randomUUID } from 'node:crypto';
 import { DynamicModule, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
@@ -34,13 +35,14 @@ export class AppModule {
             },
             customProps: (req) => ({ correlationId: req.id }),
             redact: ['req.headers.authorization', 'req.headers.cookie'],
-            autoLogging: { ignore: (req) => req.url === '/health' },
+            autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/metrics' },
           },
         }),
         TypeOrmModule.forRoot(typeOrmOptions(config.db)),
         TypeOrmModule.forFeature([User]),
         JwtModule.register({}),
         TerminusModule,
+        MetricsModule.forRoot('auth'),
       ],
       controllers: [AuthController, HealthController],
       providers: [{ provide: CONFIG, useValue: config }, AuthService, JwtAuthGuard, RolesGuard],

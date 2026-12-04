@@ -19,6 +19,7 @@ import (
 	"github.com/techstore/catalog/internal/config"
 	"github.com/techstore/catalog/internal/database"
 	"github.com/techstore/catalog/internal/httpx"
+	"github.com/techstore/catalog/internal/observability"
 	"github.com/techstore/catalog/internal/seed"
 )
 
@@ -70,6 +71,15 @@ func newLogger(level string) *slog.Logger {
 }
 
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	shutdownTracing, err := observability.SetupTracing(ctx, "catalog")
+	if err != nil {
+		return fmt.Errorf("configurando OpenTelemetry: %w", err)
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(sctx)
+	}()
 	if err := database.Migrate(cfg.DatabaseURL); err != nil {
 		return err
 	}

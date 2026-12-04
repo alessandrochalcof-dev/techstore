@@ -11,9 +11,27 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/techstore/inventory/internal/logx"
+	"github.com/techstore/inventory/internal/observability"
 )
+
+var tracer = otel.Tracer("github.com/techstore/inventory/events")
+
+func messagingAttrs(op, dest, key, id, corr string) trace.SpanStartOption {
+	return trace.WithAttributes(
+		attribute.String("messaging.system", "rabbitmq"),
+		attribute.String("messaging.operation.type", op),
+		attribute.String("messaging.destination.name", dest),
+		attribute.String("messaging.rabbitmq.destination.routing_key", key),
+		attribute.String("messaging.message.id", id),
+		attribute.String("techstore.correlation_id", corr),
+	)
+}
 
 const (
 	HeaderRetryCount    = "x-retry-count"
@@ -35,9 +53,10 @@ type Bus struct {
 	exchange string
 	delays   []time.Duration
 	log      *slog.Logger
+	metrics  *observability.Metrics
 }
 
-func Dial(url, exchange string, delays []time.Duration, log *slog.Logger) (*Bus, error) {
+func Dial(url, exchange string, delays []time.Duration, log *slog.Logger, metrics *observability.Metrics) (*Bus, error) {
 	conn, err := amqp.Dial(url)
 	if err != nil {
 		return nil, fmt.Errorf("amqp dial: %w", err)
@@ -55,7 +74,7 @@ func Dial(url, exchange string, delays []time.Duration, log *slog.Logger) (*Bus,
 		conn.Close()
 		return nil, err
 	}
-	return &Bus{conn: conn, pubCh: ch, exchange: exchange, delays: delays, log: log}, nil
+	return &Bus{conn: conn, pubCh: ch, exchange: exchange, delays: delays, log: log, metrics: metrics}, nil
 }
 
 func (b *Bus) Close() error { return b.conn.Close() }
@@ -66,15 +85,31 @@ func (b *Bus) IsClosed() bool { return b.conn.IsClosed() }
 func (b *Bus) NotifyClose() <-chan *amqp.Error { return b.conn.NotifyClose(make(chan *amqp.Error, 1)) }
 
 // PublishEvent publica un sobre en el exchange topic y espera la confirmación del broker.
-func (b *Bus) PublishEvent(ctx context.Context, e Envelope) error {
+// Crea un span PRODUCER y propaga traceparent en las cabeceras junto al correlation-id.
+func (b *Bus) PublishEvent(ctx context.Context, e Envelope) (err error) {
+	ctx, span := tracer.Start(ctx, e.Type+" publish", trace.WithSpanKind(trace.SpanKindProducer),
+		messagingAttrs("publish", b.exchange, e.Type, e.EventID, e.CorrelationID))
+	defer func() {
+		result := "ok"
+		if err != nil {
+			result = "error"
+			span.RecordError(err)
+			span.SetStatus(otelcodes.Error, err.Error())
+		}
+		if b.metrics != nil {
+			b.metrics.MessagesPublished.WithLabelValues(e.Type, result).Inc()
+		}
+		span.End()
+	}()
 	body, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
+	headers := amqp.Table{HeaderCorrelationID: e.CorrelationID}
+	otel.GetTextMapPropagator().Inject(ctx, observability.AMQPCarrier(headers))
 	return b.publish(ctx, b.exchange, e.Type, amqp.Publishing{
 		ContentType: "application/json", DeliveryMode: amqp.Persistent, MessageId: e.EventID,
-		Type: e.Type, Timestamp: e.OccurredAt, Body: body,
-		Headers: amqp.Table{HeaderCorrelationID: e.CorrelationID},
+		Type: e.Type, Timestamp: e.OccurredAt, Body: body, Headers: headers,
 	})
 }
 
@@ -155,13 +190,29 @@ func (b *Bus) Consume(ctx context.Context, queue string, prefetch int, h Handler
 	return nil
 }
 
+// handle procesa el mensaje dentro de un span CONSUMER hijo del traceparent recibido.
 func (b *Bus) handle(ctx context.Context, queue string, d amqp.Delivery, h Handler) {
 	corr, _ := d.Headers[HeaderCorrelationID].(string)
-	mctx := logx.WithCorrelationID(ctx, corr)
+	pctx := otel.GetTextMapPropagator().Extract(ctx, observability.AMQPCarrier(d.Headers))
+	pctx, span := tracer.Start(pctx, queue+" process", trace.WithSpanKind(trace.SpanKindConsumer),
+		messagingAttrs("process", queue, d.RoutingKey, d.MessageId, corr))
+	defer span.End()
+	result := b.process(logx.WithCorrelationID(pctx, corr), queue, d, h)
+	span.SetAttributes(attribute.String("techstore.result", result))
+	if result != "ok" {
+		span.SetStatus(otelcodes.Error, result)
+	}
+	if b.metrics != nil {
+		b.metrics.MessagesConsumed.WithLabelValues(queue, d.RoutingKey, result).Inc()
+	}
+}
+
+// process devuelve el resultado para métricas: ok, retry, dlq o requeue.
+func (b *Bus) process(mctx context.Context, queue string, d amqp.Delivery, h Handler) string {
 	err := h(mctx, d)
 	if err == nil {
 		_ = d.Ack(false)
-		return
+		return "ok"
 	}
 	attempt := RetryCount(d.Headers) + 1
 	target, permanent := NextDestination(queue, attempt, len(b.delays), err)
@@ -177,16 +228,20 @@ func (b *Bus) handle(ctx context.Context, queue string, d amqp.Delivery, h Handl
 	if _, ok := headers[HeaderOriginalKey]; !ok {
 		headers[HeaderOriginalKey] = d.RoutingKey
 	}
-	pubErr := b.publish(ctx, "", target, amqp.Publishing{
+	pubErr := b.publish(mctx, "", target, amqp.Publishing{
 		ContentType: d.ContentType, DeliveryMode: amqp.Persistent, MessageId: d.MessageId,
 		Type: d.Type, Timestamp: d.Timestamp, Headers: headers, Body: d.Body,
 	})
 	if pubErr != nil {
 		b.log.ErrorContext(mctx, "no se pudo reencolar; se devuelve a la cola", "error", pubErr)
 		_ = d.Nack(false, true)
-		return
+		return "requeue"
 	}
 	_ = d.Ack(false)
+	if target == DLQ(queue) {
+		return "dlq"
+	}
+	return "retry"
 }
 
 // RetryCount lee x-retry-count (0 si no existe).

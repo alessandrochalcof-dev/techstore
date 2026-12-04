@@ -7,3 +7,6 @@ export * from './messaging/rabbitmq.service';
 export * from './messaging/outbox.entity';
 export * from './messaging/outbox';
 export * from './messaging/outbox.publisher';
+export * from './observability/metrics';
+export * from './observability/metrics.module';
+export * from './observability/trace-context';

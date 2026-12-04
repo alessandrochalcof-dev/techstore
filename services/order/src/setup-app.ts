@@ -5,7 +5,7 @@ import { Logger } from 'nestjs-pino';
 /** Configuración compartida por main.ts y la prueba de integración. */
 export function setupApp(app: INestApplication): void {
   app.useLogger(app.get(Logger));
-  app.setGlobalPrefix('api', { exclude: ['health'] });
+  app.setGlobalPrefix('api', { exclude: ['health', 'metrics'] });
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );

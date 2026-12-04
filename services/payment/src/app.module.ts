@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DynamicModule, Module } from '@nestjs/common';
 import { TerminusModule } from '@nestjs/terminus';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { MessagingModule } from '@techstore/nest-common';
+import { MessagingModule, MetricsModule } from '@techstore/nest-common';
 import { LoggerModule } from 'nestjs-pino';
 import { AppConfig, CONFIG, loadConfig } from './config';
 import { typeOrmOptions } from './database/typeorm-options';
@@ -28,12 +28,13 @@ export class AppModule {
               return id;
             },
             customProps: (req) => ({ correlationId: req.id }),
-            autoLogging: { ignore: (req) => req.url === '/health' },
+            autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/metrics' },
           },
         }),
         TypeOrmModule.forRoot(typeOrmOptions(config.db)),
         MessagingModule.forRoot(config.messaging),
         TerminusModule,
+        MetricsModule.forRoot('payment'),
       ],
       controllers: [HealthController],
       providers: [{ provide: CONFIG, useValue: config }, PaymentsService, PaymentsConsumer],

@@ -125,7 +125,7 @@ func TestInventoryIntegration(t *testing.T) {
 	})
 
 	// --- Consumer RabbitMQ ---
-	bus, err := events.Dial(amqpURL, exchange, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond}, log)
+	bus, err := events.Dial(amqpURL, exchange, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond}, log, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ import { DataSourceOptions } from 'typeorm';
 import { AppConfig } from '../config';
 import { Payment } from '../payments/payment.entity';
 import { CreatePayments1733443200000 } from './migrations/1733443200000-CreatePayments';
+import { AddOutboxTraceContext1764892800000 } from './migrations/1764892800000-AddOutboxTraceContext';
 
 export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
   return {
@@ -13,7 +14,7 @@ export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
     password: db.password,
     database: db.name,
     entities: [Payment, OutboxEvent, ProcessedEvent],
-    migrations: [CreatePayments1733443200000],
+    migrations: [CreatePayments1733443200000, AddOutboxTraceContext1764892800000],
     migrationsRun: true,
     synchronize: false,
   };

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { DataSource, IsNull } from 'typeorm';
 import { MESSAGING_OPTIONS, MessagingOptions } from '../options';
+import { contextFromCarrier } from '../observability/trace-context';
 import { EventEnvelope } from './envelope';
 import { OutboxEvent } from './outbox.entity';
 import { RabbitMqService } from './rabbitmq.service';
@@ -65,7 +66,10 @@ export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy 
       let published = 0;
       for (const evt of batch) {
         try {
-          await this.bus.publishEvent(evt.payload as unknown as EventEnvelope);
+          await this.bus.publishEvent(
+            evt.payload as unknown as EventEnvelope,
+            contextFromCarrier(evt.traceContext),
+          );
         } catch (err) {
           await em.update(
             OutboxEvent,

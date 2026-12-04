@@ -2,7 +2,7 @@
   "name": "@techstore/nest-common",
   "version": "1.0.0",
   "private": true,
-  "description": "Piezas NestJS compartidas: Event Bus (RabbitMQ con reintentos y DLQ), Outbox, consumers idempotentes y JwtAuthGuard",
+  "description": "Piezas NestJS compartidas: Event Bus (RabbitMQ con reintentos y DLQ), Outbox, consumers idempotentes, JwtAuthGuard y observabilidad (OpenTelemetry y Prometheus)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -15,8 +15,17 @@
     "test": "jest --config jest.config.js"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.84.1",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
+    "@opentelemetry/instrumentation-express": "^0.74.1",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-node": "^0.302.0",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
     "amqp-connection-manager": "^4.1.14",
-    "amqplib": "^0.10.5"
+    "amqplib": "^0.10.5",
+    "prom-client": "^15.1.3"
   },
   "peerDependencies": {
     "@nestjs/common": "^11.0.0",
@@ -37,5 +46,22 @@
     "rxjs": "^7.8.1",
     "ts-jest": "^29.2.5",
     "typeorm": "^0.3.20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./tracing": {
+      "types": "./dist/tracing.d.ts",
+      "default": "./dist/tracing.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "tracing": [
+        "dist/tracing.d.ts"
+      ]
+    }
   }
 }

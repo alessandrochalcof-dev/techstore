@@ -11,11 +11,13 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/techstore/catalog/internal/auth"
 	"github.com/techstore/catalog/internal/cache"
 	"github.com/techstore/catalog/internal/config"
 	"github.com/techstore/catalog/internal/httpx"
+	"github.com/techstore/catalog/internal/observability"
 	"github.com/techstore/catalog/internal/product"
 )
 
@@ -23,11 +25,18 @@ func NewRouter(cfg config.Config, db *pgxpool.Pool, rdb *redis.Client, log *slog
 	svc := product.NewService(product.NewPgRepository(db), cache.NewRedis(rdb, cfg.CacheTTL), log)
 	h := product.NewHandler(svc, log)
 
+	metrics := observability.NewMetrics("catalog")
 	r := chi.NewRouter()
-	r.Use(httpx.Correlation, middleware.Recoverer, httpx.AccessLog(log))
+	r.Use(httpx.Correlation, middleware.Recoverer, metrics.Middleware, httpx.AccessLog(log))
 	r.Get("/health", health(db, rdb))
+	r.Method(http.MethodGet, "/metrics", metrics.Handler())
 	r.Mount("/api/products", h.Routes(auth.RequireRole(cfg.JWTSecret, cfg.JWTIssuer, "admin")))
-	return r
+	// otelhttp abre el span de servidor continuando el traceparent de Kong u Order.
+	return otelhttp.NewHandler(r, "catalog", otelhttp.WithFilter(func(req *http.Request) bool {
+		return req.URL.Path != "/health" && req.URL.Path != "/metrics"
+	}), otelhttp.WithSpanNameFormatter(func(_ string, req *http.Request) string {
+		return req.Method + " " + req.URL.Path
+	}))
 }
 
 func health(db *pgxpool.Pool, rdb *redis.Client) http.HandlerFunc {

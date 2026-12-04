@@ -1,13 +1,18 @@
 import { DataSource, EntityManager } from 'typeorm';
+import { captureTraceContext } from '../observability/trace-context';
 import { EventEnvelope } from './envelope';
 import { OutboxEvent, ProcessedEvent } from './outbox.entity';
 
-/** Guarda un evento en el outbox dentro de la transacción `em` (lo publica OutboxPublisher). */
+/**
+ * Guarda un evento en el outbox dentro de la transacción `em` (lo publica OutboxPublisher).
+ * Conserva el contexto de traza activo para que la publicación diferida siga la misma traza.
+ */
 export async function addToOutbox(em: EntityManager, event: EventEnvelope): Promise<void> {
   const row = Object.assign(new OutboxEvent(), {
     id: event.eventId,
     routingKey: event.type,
     payload: event,
+    traceContext: captureTraceContext(),
   });
   await em.save(OutboxEvent, row);
 }
@@ -36,6 +41,9 @@ export async function processOnce(
     return true;
   });
 }
+
+/** Migración para outbox creados antes de propagar trazas (columna trace_context). */
+export const OUTBOX_TRACE_CONTEXT_SQL = `ALTER TABLE "outbox" ADD COLUMN IF NOT EXISTS "trace_context" jsonb`;
 
 /** SQL de las tablas outbox y processed_events, para las migraciones de cada servicio. */
 export const OUTBOX_TABLES_SQL = [

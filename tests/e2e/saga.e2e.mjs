@@ -1,14 +1,10 @@
 // Pruebas end-to-end de la saga "Comprar" contra el stack real (make up && make seed),
 // siempre a través de Kong: REST en :8000, SSE en /api/notifications/stream y gRPC en :9080.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, describe, it } from 'node:test';
-import * as grpc from '@grpc/grpc-js';
-import * as protoLoader from '@grpc/proto-loader';
+import { inventoryClient, productInStock } from './stock.mjs';
 
-const require = createRequire(import.meta.url);
 const API = process.env.E2E_API_URL ?? 'http://localhost:8000/api';
-const GRPC = process.env.E2E_GRPC_ADDR ?? 'localhost:9080';
 const EMAIL = process.env.CUSTOMER_EMAIL ?? 'cliente@techstore.dev';
 const PASSWORD = process.env.CUSTOMER_PASSWORD ?? 'change_me_cliente';
 const MAX_AMOUNT = Number(process.env.PAYMENT_MAX_AMOUNT_CENTS ?? 500000);
@@ -76,17 +72,6 @@ async function openStream(token) {
   return { events, close: () => controller.abort() };
 }
 
-/** Cliente gRPC de CheckStock a través de Kong (ruta de demostración). */
-function inventoryClient() {
-  const def = protoLoader.loadSync(require.resolve('@techstore/contracts/proto/inventory.proto'), {
-    keepCase: false,
-    longs: Number,
-    defaults: true,
-  });
-  const Ctor = grpc.loadPackageDefinition(def).techstore.inventory.v1.InventoryService;
-  return new Ctor(GRPC, grpc.credentials.createInsecure());
-}
-
 // --- pruebas ---------------------------------------------------------------------------
 
 describe('Saga Comprar (end-to-end vía Kong)', () => {
@@ -127,8 +112,9 @@ describe('Saga Comprar (end-to-end vía Kong)', () => {
     const login = await api('/auth/login', { body: { email: EMAIL, password: PASSWORD } });
     assert.equal(login.status, 200, 'login del cliente de seed (¿ejecutaste make seed?)');
     token = login.body.accessToken;
+    // El pedido feliz descuenta stock: se usa el producto con más unidades disponibles.
+    products.mouse = await productInStock({ min: 1 });
     for (const [key, q] of [
-      ['mouse', 'mx master 3s'],
       ['monitor', 'u2723qe'],
       ['laptop', 'x1 carbon'],
     ]) {

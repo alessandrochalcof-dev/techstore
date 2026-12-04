@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DynamicModule, Module, Provider } from '@nestjs/common';
 import { TerminusModule } from '@nestjs/terminus';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { JwtGuardModule, MessagingModule } from '@techstore/nest-common';
+import { JwtGuardModule, MessagingModule, MetricsModule } from '@techstore/nest-common';
 import { LoggerModule } from 'nestjs-pino';
 import { CatalogClient } from './clients/catalog.client';
 import { InventoryClient } from './clients/inventory.client';
@@ -35,13 +35,14 @@ export class AppModule {
             },
             customProps: (req) => ({ correlationId: req.id }),
             redact: ['req.headers.authorization', 'req.headers.cookie'],
-            autoLogging: { ignore: (req) => req.url === '/health' },
+            autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/metrics' },
           },
         }),
         TypeOrmModule.forRoot(typeOrmOptions(config.db)),
         MessagingModule.forRoot(config.messaging),
         JwtGuardModule.forRoot(config.jwt),
         TerminusModule,
+        MetricsModule.forRoot('order'),
       ],
       controllers: [OrdersController, HealthController],
       providers: [

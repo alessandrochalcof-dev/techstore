@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -25,6 +26,7 @@ import (
 	"github.com/techstore/inventory/internal/events"
 	"github.com/techstore/inventory/internal/grpcserver"
 	"github.com/techstore/inventory/internal/logx"
+	"github.com/techstore/inventory/internal/observability"
 	"github.com/techstore/inventory/internal/seed"
 	"github.com/techstore/inventory/internal/stock"
 )
@@ -68,6 +70,17 @@ func openDB(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
 }
 
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	shutdownTracing, err := observability.SetupTracing(ctx, "inventory")
+	if err != nil {
+		return fmt.Errorf("configurando OpenTelemetry: %w", err)
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(sctx)
+	}()
+	metrics := observability.NewMetrics("inventory")
+
 	db, err := openDB(ctx, cfg)
 	if err != nil {
 		return err
@@ -75,7 +88,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	defer db.Close()
 	store := stock.NewStore(db)
 
-	bus, err := events.Dial(cfg.AMQPURL, cfg.Exchange, cfg.RetryDelays, log)
+	bus, err := events.Dial(cfg.AMQPURL, cfg.Exchange, cfg.RetryDelays, log, metrics)
 	if err != nil {
 		return err
 	}
@@ -103,7 +116,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	gs := grpc.NewServer(grpc.UnaryInterceptor(grpcserver.LoggingInterceptor(log)))
+	// otelgrpc continúa la traza del cliente (Order) a partir de los metadatos traceparent.
+	gs := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
+		grpc.ChainUnaryInterceptor(metrics.GRPCInterceptor(), grpcserver.LoggingInterceptor(log)),
+	)
 	inventoryv1.RegisterInventoryServiceServer(gs, grpcserver.New(store, log))
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(gs, hs)
@@ -114,9 +131,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}()
 
-	// HTTP /health
+	// HTTP /health y /metrics
 	hsrv := &http.Server{Addr: ":" + cfg.HTTPPort, ReadHeaderTimeout: 5 * time.Second,
-		Handler: healthHandler(db, bus)}
+		Handler: httpHandler(db, bus, metrics)}
 	go func() {
 		if err := hsrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("HTTP detenido", "error", err)
@@ -139,8 +156,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	return runErr
 }
 
-func healthHandler(db *pgxpool.Pool, bus *events.Bus) http.Handler {
+func httpHandler(db *pgxpool.Pool, bus *events.Bus, metrics *observability.Metrics) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", metrics.Handler())
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()

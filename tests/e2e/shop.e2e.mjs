@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { chromium } from 'playwright';
+import { productInStock } from './stock.mjs';
 
 const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
 const EMAIL = process.env.CUSTOMER_EMAIL ?? 'cliente@techstore.dev';
@@ -12,6 +13,7 @@ const MFE_EVENTS = ['cart:item-added', 'cart:updated', 'cart:cleared', 'order:cr
 describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => {
   let browser;
   let page;
+  let product;
 
   /** Estados por los que pasa el badge del pedido sin recargar la página. */
   async function watchStatus() {
@@ -70,6 +72,7 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
   }
 
   before(async () => {
+    product = await productInStock({ min: 2 });
     browser = await chromium.launch();
     page = await browser.newPage();
     // Registra los CustomEvent entre MFEs para comprobar que son la vía de comunicación.
@@ -90,7 +93,7 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
 
   it('añadir desde el catálogo sube el contador del Shell vía CustomEvent', async () => {
     await page.getByTestId('cart-count').filter({ hasText: /^0$/ }).waitFor();
-    await addFromSearch('mx master 3s');
+    await addFromSearch(product.name);
     await page.getByTestId('add-to-cart').click();
     await page.getByTestId('cart-count').filter({ hasText: /^1$/ }).waitFor();
     await page.getByRole('button', { name: 'Añadido ✓' }).waitFor();
@@ -100,7 +103,7 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
     const events = await page.evaluate(() => window.__mfeEvents);
     const added = events.filter(([n]) => n === 'cart:item-added');
     assert.equal(added.length, 2);
-    assert.match(added[0][1].name, /MX Master 3S/i);
+    assert.equal(added[0][1].name, product.name);
     assert.deepEqual(events.filter(([n]) => n === 'cart:updated').at(-1)[1].count, 2);
   });
 

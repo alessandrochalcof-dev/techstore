@@ -29,6 +29,9 @@ make check-dbs         # lista las 5 bases: auth_db, catalog_db, inventory_db, o
 | Remote Catálogo     | http://localhost:3001 (`remoteEntry.js`)    |
 | Remote Carrito      | http://localhost:3002 (`remoteEntry.js`)    |
 | Remote Pedidos      | http://localhost:3003 (`remoteEntry.js`)    |
+| Grafana             | http://localhost:3300 (usuario del `.env`)  |
+| Jaeger (trazas)     | http://localhost:16686                      |
+| Prometheus          | http://localhost:9090                       |
 
 ## Auth vía API Gateway (Kong, puerto 8000)
 
@@ -154,6 +157,34 @@ varias peticiones a la vez), reintenta una vez y, si el refresh falla, cierra la
   como singleton; los remotes lo declaran con `import: false`, así que nunca crean su propia copia.
 - Si `mfe-cart` no responde, el Shell arranca igual (sin contador) y el catálogo avisa al añadir.
 
+## Observabilidad
+
+| Herramienta        | URL                    | Qué muestra                                                                                                                                         |
+| ------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Grafana            | http://localhost:3300  | Dashboard **TechStore · Visión general** (provisionado, es la página de inicio). Usuario `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` del `.env` |
+| Jaeger             | http://localhost:16686 | Trazas distribuidas (OpenTelemetry)                                                                                                                 |
+| Prometheus         | http://localhost:9090  | Métricas en bruto y estado de los targets (`/targets`)                                                                                              |
+| RabbitMQ (gestión) | http://localhost:15672 | Colas, DLQ y mensajes. Usuario `RABBITMQ_USER` / `RABBITMQ_PASSWORD`                                                                                |
+
+- **Logs**: todos en JSON por stdout (`make logs`). Cada línea lleva `correlationId` (lo genera
+  Kong en `X-Correlation-ID` y viaja en los metadatos gRPC y en las cabeceras de RabbitMQ) y
+  `trace_id`/`span_id`, para saltar del log a la traza. Kong registra sus accesos en JSON con el
+  plugin `file-log`, sin el JWT (ni la cabecera `Authorization` ni `?access_token=`).
+- **Métricas**: cada servicio expone `GET /metrics` en la red interna (no pasa por Kong):
+  `techstore_http_request_duration_seconds`, `techstore_grpc_request_duration_seconds` (inventory),
+  `techstore_messages_published_total` y `techstore_messages_consumed_total` (resultado `ok`,
+  `retry` o `dlq`). Kong publica las suyas con el plugin `prometheus` y RabbitMQ el tamaño de cada
+  cola (incluidas las `*.dlq`) con `rabbitmq_prometheus`.
+- **Trazas**: Kong abre el span raíz (plugin `opentelemetry`) y propaga `traceparent` (W3C). Los
+  servicios NestJS usan el SDK de Node con auto-instrumentación (HTTP, Express, Nest, pg, gRPC,
+  fetch, Redis) y los de Go `otelhttp`/`otelgrpc`. El salto por RabbitMQ se instrumenta a mano:
+  `traceparent` viaja en las cabeceras del mensaje y el Outbox guarda el contexto
+  (`outbox.trace_context`) para que la publicación diferida siga en la misma traza.
+  Una compra produce **una única traza** Kong → Order → (Catalog, Inventory por gRPC) →
+  Inventory → Payment → Order → Notification.
+- Para encontrar la traza de una petición: en Jaeger busca por servicio `order` y la etiqueta
+  `techstore.correlation_id=<X-Correlation-ID>`, o copia el `trace_id` de cualquier log.
+
 ## Comandos
 
 | Comando     | Qué hace                                                                         |
@@ -161,7 +192,7 @@ varias peticiones a la vez), reintenta una vez y, si el refresh falla, cierra la
 | `make up`   | Levanta la infraestructura en segundo plano                                      |
 | `make down` | Detiene los contenedores (conserva volúmenes)                                    |
 | `make test` | Unitarias + integración (Testcontainers) + e2e; requiere `make up` y `make seed` |
-| `make e2e`  | Saga vía Kong y frontend con Playwright: compra en vivo y caída de remotes       |
+| `make e2e`  | Saga vía Kong, observabilidad (traza, métricas, logs) y frontend con Playwright  |
 | `make seed` | Crea el usuario admin                                                            |
 | `make logs` | Sigue los logs de todos los contenedores                                         |
 
@@ -180,7 +211,8 @@ services/   auth, catalog, inventory, order, payment, notification
 gateway/    Kong DB-less
 packages/   contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui, session
 tests/e2e/  saga completa (vía Kong) y frontend (Playwright) contra el stack
-infra/      docker-compose, init de Postgres, Dockerfiles comunes (NestJS y SPA) y nginx
+infra/      docker-compose, init de Postgres, Dockerfiles comunes (NestJS y SPA), nginx y
+            observabilidad (Prometheus, Grafana provisionado, plugins de RabbitMQ)
 docs/       decisiones y documentación
 ```
 

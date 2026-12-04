@@ -1,6 +1,13 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import amqp, { AmqpConnectionManager, ChannelWrapper } from 'amqp-connection-manager';
+import { SpanKind, SpanStatusCode, context, type Context } from '@opentelemetry/api';
 import type { Channel, ConsumeMessage } from 'amqplib';
+import { messagesConsumed, messagesPublished } from '../observability/metrics';
+import {
+  captureTraceContext,
+  contextFromCarrier,
+  messagingTracer,
+} from '../observability/trace-context';
 import { MESSAGING_OPTIONS, MessagingOptions } from '../options';
 import { EventEnvelope } from './envelope';
 import {
@@ -47,19 +54,54 @@ export class RabbitMqService implements OnModuleDestroy {
     await this.channel.waitForConnect();
   }
 
-  /** Publica un sobre en el exchange topic; resuelve cuando el broker confirma. */
-  async publishEvent(envelope: EventEnvelope): Promise<void> {
-    await this.channel.publish(
-      this.options.exchange,
-      envelope.type,
-      Buffer.from(JSON.stringify(envelope)),
+  /**
+   * Publica un sobre en el exchange topic; resuelve cuando el broker confirma. Crea un span
+   * PRODUCER hijo de `parent` (el contexto guardado en el outbox) o del contexto activo, y lo
+   * propaga en las cabeceras W3C (traceparent) junto al correlation-id.
+   */
+  async publishEvent(envelope: EventEnvelope, parent: Context = context.active()): Promise<void> {
+    const { exchange } = this.options;
+    await messagingTracer().startActiveSpan(
+      `${envelope.type} publish`,
       {
-        persistent: true,
-        contentType: 'application/json',
-        messageId: envelope.eventId,
-        type: envelope.type,
-        timestamp: Math.floor(new Date(envelope.occurredAt).getTime() / 1000),
-        headers: { [HEADER_CORRELATION_ID]: envelope.correlationId },
+        kind: SpanKind.PRODUCER,
+        attributes: {
+          'messaging.system': 'rabbitmq',
+          'messaging.operation.type': 'publish',
+          'messaging.destination.name': exchange,
+          'messaging.rabbitmq.destination.routing_key': envelope.type,
+          'messaging.message.id': envelope.eventId,
+          'techstore.correlation_id': envelope.correlationId,
+        },
+      },
+      parent,
+      async (span) => {
+        try {
+          await this.channel.publish(
+            exchange,
+            envelope.type,
+            Buffer.from(JSON.stringify(envelope)),
+            {
+              persistent: true,
+              contentType: 'application/json',
+              messageId: envelope.eventId,
+              type: envelope.type,
+              timestamp: Math.floor(new Date(envelope.occurredAt).getTime() / 1000),
+              headers: {
+                [HEADER_CORRELATION_ID]: envelope.correlationId,
+                ...captureTraceContext(),
+              },
+            },
+          );
+          messagesPublished.inc({ routing_key: envelope.type, result: 'ok' });
+        } catch (err) {
+          messagesPublished.inc({ routing_key: envelope.type, result: 'error' });
+          span.recordException(err as Error);
+          span.setStatus({ code: SpanStatusCode.ERROR, message: (err as Error).message });
+          throw err;
+        } finally {
+          span.end();
+        }
       },
     );
   }
@@ -108,20 +150,62 @@ export class RabbitMqService implements OnModuleDestroy {
         queue,
         (msg) => {
           if (!msg) return;
-          handler(msg).catch((err: Error) =>
-            this.logger.warn(`Fallo en suscripción efímera: ${err.message}`),
-          );
+          void this.traced('ephemeral', msg, async () => {
+            try {
+              await handler(msg);
+              return 'ok';
+            } catch (err) {
+              this.logger.warn(`Fallo en suscripción efímera: ${(err as Error).message}`);
+              return 'error';
+            }
+          });
         },
         { noAck: true },
       );
     });
   }
 
-  private async handle(queue: string, msg: ConsumeMessage, handler: MessageHandler) {
+  /**
+   * Ejecuta el procesamiento de un mensaje dentro de un span CONSUMER cuyo padre es el
+   * traceparent del mensaje: así la traza continúa de servicio en servicio por el bus.
+   */
+  private traced(queue: string, msg: ConsumeMessage, fn: () => Promise<string>): Promise<void> {
+    const routingKey = msg.fields.routingKey;
+    const headers = msg.properties.headers ?? {};
+    return messagingTracer().startActiveSpan(
+      `${queue} process`,
+      {
+        kind: SpanKind.CONSUMER,
+        attributes: {
+          'messaging.system': 'rabbitmq',
+          'messaging.operation.type': 'process',
+          'messaging.destination.name': queue,
+          'messaging.rabbitmq.destination.routing_key': routingKey,
+          'messaging.message.id': msg.properties.messageId as string | undefined,
+          'techstore.correlation_id': headers[HEADER_CORRELATION_ID] as string | undefined,
+        },
+      },
+      contextFromCarrier(headers),
+      async (span) => {
+        const result = await fn();
+        messagesConsumed.inc({ queue, routing_key: routingKey, result });
+        span.setAttribute('techstore.result', result);
+        if (result !== 'ok') span.setStatus({ code: SpanStatusCode.ERROR, message: result });
+        span.end();
+      },
+    );
+  }
+
+  private handle(queue: string, msg: ConsumeMessage, handler: MessageHandler) {
+    return this.traced(queue, msg, () => this.process(queue, msg, handler));
+  }
+
+  /** Devuelve el resultado para métricas: ok, retry (a q.retry.N) o dlq. */
+  private async process(queue: string, msg: ConsumeMessage, handler: MessageHandler) {
     try {
       await handler(msg);
       this.channel.ack(msg);
-      return;
+      return 'ok';
     } catch (err) {
       const headers = { ...(msg.properties.headers ?? {}) };
       const attempt = retryCount(headers) + 1;
@@ -147,9 +231,11 @@ export class RabbitMqService implements OnModuleDestroy {
           headers,
         });
         this.channel.ack(msg);
+        return dest.queue === dlq(queue) ? 'dlq' : 'retry';
       } catch (pubErr) {
         this.logger.error(`No se pudo reencolar: ${(pubErr as Error).message}`);
         this.channel.nack(msg, false, true);
+        return 'requeue';
       }
     }
   }
