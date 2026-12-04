@@ -116,6 +116,8 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
         outbox: { pollMs: 100, batchSize: 50 },
       },
       inventoryGrpcUrl: `127.0.0.1:${fake.port}`,
+      // Inventory falso en claro: el TLS de gRPC se prueba en el e2e contra el stack.
+      inventoryGrpcCa: null,
       catalogUrl: 'http://no-usado',
     };
     const catalogFake = {

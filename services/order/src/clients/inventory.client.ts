@@ -39,9 +39,14 @@ export class InventoryClient implements OnModuleDestroy {
       techstore: { inventory: { v1: { InventoryService: grpc.ServiceClientConstructor } } };
     };
     const Ctor = pkg.techstore.inventory.v1.InventoryService;
+    // TLS validando la CA y que el certificado sea del host de INVENTORY_GRPC_URL.
+    const credentials =
+      config.inventoryGrpcCa === null
+        ? grpc.credentials.createInsecure()
+        : grpc.credentials.createSsl(Buffer.from(config.inventoryGrpcCa));
     this.client = new Ctor(
       config.inventoryGrpcUrl,
-      grpc.credentials.createInsecure(),
+      credentials,
     ) as unknown as InventoryClient['client'];
   }
 

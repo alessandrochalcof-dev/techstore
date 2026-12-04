@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { KeycloakAuthOptions, keycloakAuthOptionsFromEnv } from '@techstore/auth-nest';
 import {
   MessagingOptions,
@@ -19,6 +20,8 @@ export interface AppConfig {
   auth: KeycloakAuthOptions;
   messaging: MessagingOptions;
   inventoryGrpcUrl: string;
+  /** CA (PEM) con la que se valida el certificado TLS de Inventory; `null` = sin TLS (solo pruebas). */
+  inventoryGrpcCa: string | null;
   catalogUrl: string;
 }
 
@@ -42,6 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     auth: keycloakAuthOptionsFromEnv(env),
     messaging: messagingOptionsFromEnv(env, true),
     inventoryGrpcUrl: required(env, 'INVENTORY_GRPC_URL'),
+    inventoryGrpcCa: readFileSync(required(env, 'INVENTORY_GRPC_CA'), 'utf8'),
     catalogUrl: required(env, 'CATALOG_URL'),
   };
 }

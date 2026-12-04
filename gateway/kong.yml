@@ -88,7 +88,9 @@ services:
   # Demostración gRPC: Kong proxifica HTTP/2 (puerto 9080) hacia Inventory. Solo se expone
   # CheckStock (lectura); Reserve/Release quedan internos, los usa la saga por eventos.
   - name: inventory-grpc
-    url: grpc://inventory:50051
+    # gRPC con TLS. Kong no admite tls_verify en grpcs: la verificación (CA local + nombre)
+    # la hacen las directivas grpc_ssl_* de nginx (KONG_NGINX_PROXY_GRPC_SSL_* en el compose).
+    url: grpcs://inventory:50051
     routes:
       - name: inventory-check-stock
         protocols: [grpc]

@@ -161,6 +161,8 @@ services:
       # Go valida TLS (amqps) con este pool de CAs en lugar del del sistema.
       SSL_CERT_FILE: /etc/techstore/tls/ca.crt
       GRPC_PORT: 50051
+      GRPC_TLS_CERT: /etc/techstore/tls/inventory.crt
+      GRPC_TLS_KEY: /etc/techstore/tls/inventory.key
       HTTP_PORT: 8081
       DB_HOST: postgres
       DB_PORT: 5432
@@ -172,7 +174,10 @@ services:
       RETRY_DELAYS: ${INVENTORY_RETRY_DELAYS:-1s,5s,25s}
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
-    volumes: [*ca-volume]
+    volumes:
+      - *ca-volume
+      - ./certs/inventory/tls.crt:/etc/techstore/tls/inventory.crt:ro
+      - ./certs/inventory/tls.key:/etc/techstore/tls/inventory.key:ro
     depends_on:
       keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -198,6 +203,7 @@ services:
       RETRY_DELAYS_MS: ${ORDER_RETRY_DELAYS_MS:-1000,5000,25000}
       OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
       INVENTORY_GRPC_URL: inventory:50051
+      INVENTORY_GRPC_CA: /etc/techstore/tls/ca.crt
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes: [*ca-volume]
@@ -263,6 +269,11 @@ services:
       KONG_DATABASE: 'off'
       KONG_PROXY_LISTEN: 0.0.0.0:8000, 0.0.0.0:9080 http2
       KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      # Upstreams gRPC con TLS: valida certificado contra la CA local y el nombre del servicio.
+      KONG_NGINX_PROXY_GRPC_SSL_VERIFY: 'on'
+      KONG_NGINX_PROXY_GRPC_SSL_TRUSTED_CERTIFICATE: /etc/techstore/tls/ca.crt
+      KONG_NGINX_PROXY_GRPC_SSL_SERVER_NAME: 'on'
+      KONG_NGINX_PROXY_GRPC_SSL_NAME: inventory
       KONG_STATUS_LISTEN: 0.0.0.0:8100
       KONG_PROXY_ERROR_LOG: /dev/stderr
       KONG_ADMIN_ACCESS_LOG: 'off'
@@ -287,6 +298,7 @@ services:
       KONG_PROXY_ACCESS_LOG: 'off'
     volumes:
       - ../gateway:/kong:ro
+      - *ca-volume
     ports:
       - '${KONG_PORT:-8000}:8000'
       - '${KONG_GRPC_PORT:-9080}:9080'

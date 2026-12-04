@@ -12,8 +12,11 @@ import (
 )
 
 type Config struct {
-	GRPCPort    string
-	HTTPPort    string
+	GRPCPort string
+	HTTPPort string
+	// Certificado y llave TLS del servidor gRPC (obligatorios: gRPC nunca va en claro).
+	GRPCTLSCert string
+	GRPCTLSKey  string
 	DatabaseURL string
 	AMQPURL     string
 	Exchange    string
@@ -26,12 +29,17 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{
-		GRPCPort:   getenv("GRPC_PORT", "50051"),
-		HTTPPort:   getenv("HTTP_PORT", "8081"),
-		AMQPURL:    os.Getenv("AMQP_URL"),
-		Exchange:   getenv("RABBITMQ_EXCHANGE", "techstore.events"),
-		CatalogURL: getenv("CATALOG_URL", "http://catalog:8080"),
-		LogLevel:   getenv("LOG_LEVEL", "info"),
+		GRPCPort:    getenv("GRPC_PORT", "50051"),
+		HTTPPort:    getenv("HTTP_PORT", "8081"),
+		GRPCTLSCert: os.Getenv("GRPC_TLS_CERT"),
+		GRPCTLSKey:  os.Getenv("GRPC_TLS_KEY"),
+		AMQPURL:     os.Getenv("AMQP_URL"),
+		Exchange:    getenv("RABBITMQ_EXCHANGE", "techstore.events"),
+		CatalogURL:  getenv("CATALOG_URL", "http://catalog:8080"),
+		LogLevel:    getenv("LOG_LEVEL", "info"),
+	}
+	if c.GRPCTLSCert == "" || c.GRPCTLSKey == "" {
+		return c, fmt.Errorf("faltan GRPC_TLS_CERT y GRPC_TLS_KEY (gRPC solo con TLS)")
 	}
 	delays, err := parseDelays(getenv("RETRY_DELAYS", "1s,5s,25s"))
 	if err != nil {

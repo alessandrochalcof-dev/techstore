@@ -83,3 +83,25 @@ describe('TLS hacia RabbitMQ (amqps)', () => {
     assert.doesNotMatch(out, /port: 5672/);
   });
 });
+
+describe('gRPC Order → Inventory con TLS', () => {
+  // Se ejecuta dentro del contenedor de Order (red interna; 50051 no se publica).
+  const probe = `
+    const grpc = require('@grpc/grpc-js');
+    const ca = require('fs').readFileSync('/etc/techstore/tls/ca.crt');
+    const other = Buffer.from(require('tls').rootCertificates.join('\\n'));
+    const tryCreds = (creds) => new Promise((res) => {
+      const c = new grpc.Client('inventory:50051', creds);
+      c.waitForReady(Date.now() + 3000, (err) => { c.close(); res(!err); });
+    });
+    (async () => console.log(JSON.stringify({
+      ca: await tryCreds(grpc.credentials.createSsl(ca)),
+      otherCa: await tryCreds(grpc.credentials.createSsl(other)),
+      plaintext: await tryCreds(grpc.credentials.createInsecure()),
+    })))();`;
+
+  it('solo conecta quien valida con la CA de TechStore', () => {
+    const out = JSON.parse(compose('exec', '-T', 'order', 'node', '-e', probe).toString());
+    assert.deepEqual(out, { ca: true, otherCa: false, plaintext: false });
+  });
+});

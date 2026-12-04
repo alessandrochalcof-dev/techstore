@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -124,7 +125,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	// otelgrpc continúa la traza del cliente (Order) a partir de los metadatos traceparent.
+	// TLS 1.2+ con el certificado de inventory (SAN inventory/localhost) firmado por la CA local.
+	creds, err := credentials.NewServerTLSFromFile(cfg.GRPCTLSCert, cfg.GRPCTLSKey)
+	if err != nil {
+		return fmt.Errorf("certificado gRPC: %w", err)
+	}
 	gs := grpc.NewServer(
+		grpc.Creds(creds),
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(metrics.GRPCInterceptor(), grpcserver.LoggingInterceptor(log),
 			grpcserver.AuthInterceptor(authz)),
