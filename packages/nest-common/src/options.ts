@@ -8,13 +8,7 @@ export interface MessagingOptions {
   outbox?: { pollMs: number; batchSize: number };
 }
 
-export interface JwtGuardOptions {
-  secret: string;
-  issuer: string;
-}
-
 export const MESSAGING_OPTIONS = Symbol('MESSAGING_OPTIONS');
-export const JWT_GUARD_OPTIONS = Symbol('JWT_GUARD_OPTIONS');
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
   const value = env[key];
@@ -44,8 +38,4 @@ export function messagingOptionsFromEnv(
         }
       : undefined,
   };
-}
-
-export function jwtGuardOptionsFromEnv(env: NodeJS.ProcessEnv): JwtGuardOptions {
-  return { secret: required(env, 'JWT_SECRET'), issuer: env.JWT_ISSUER ?? 'techstore-auth' };
 }

@@ -121,6 +121,7 @@
   ],
   "users": [
     {
+      "id": "a0000000-0000-4000-8000-000000000001",
       "username": "${ADMIN_EMAIL}",
       "email": "${ADMIN_EMAIL}",
       "emailVerified": true,
@@ -137,6 +138,7 @@
       "realmRoles": ["default-roles-techstore", "admin"]
     },
     {
+      "id": "c0000000-0000-4000-8000-000000000001",
       "username": "${CUSTOMER_EMAIL}",
       "email": "${CUSTOMER_EMAIL}",
       "emailVerified": true,

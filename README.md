@@ -86,9 +86,18 @@ curl -i localhost:8000/api/auth/me                                    # 401 (lo 
 - `packages/auth-nest` (`KeycloakAuthModule`, `JwtAuthGuard`, `RolesGuard`, `@Roles`,
   `@AllowQueryToken`) y `packages/auth-go` (`Validator.Require(roles...)`) validan el token en
   los servicios contra la JWKS (firma, `iss`, `aud`, `exp`, roles de `realm_access`).
-- **Estado de la migración**: los servicios y el Shell aún usan el JWT HS256 anterior; se conectan
-  a Keycloak en el siguiente paso. Mientras tanto, las rutas protegidas de los servicios
-  responden 401 con tokens de Keycloak y las e2e no pasan.
+- **Usuario = `sub` de Keycloak**: `orders.user_id`, `payments.user_id`, el `userId` de los eventos
+  y el stream SSE usan el `sub` del token. Los usuarios de prueba tienen `sub` fijos en el realm
+  (`a0000000-…-0001` admin, `c0000000-…-0001` cliente), así que no cambian al recrear Keycloak.
+  Los pedidos creados con el Auth Service anterior no se migran: tras actualizar, reinicia las
+  bases con `make clean && make up && make seed`.
+- Inventory exige el token también en gRPC (`authorization: Bearer …` en los metadatos): Order
+  reenvía el del usuario y Kong valida la ruta gRPC pública `CheckStock`.
+- Pruebas: las unitarias y de integración firman tokens RS256 con una llave de test y su JWKS local
+  (`@techstore/auth-nest/testing`, `authgo/authtest`); las e2e piden tokens reales a Keycloak con
+  el cliente `techstore-tests`.
+- **Estado de la migración**: el Shell aún usa el login anterior (se migra a OIDC + PKCE en el
+  siguiente paso); hasta entonces fallan las e2e de navegador.
 
 ## Catálogo vía Kong
 

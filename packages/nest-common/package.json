@@ -2,7 +2,7 @@
   "name": "@techstore/nest-common",
   "version": "1.0.0",
   "private": true,
-  "description": "Piezas NestJS compartidas: Event Bus (RabbitMQ con reintentos y DLQ), Outbox, consumers idempotentes, JwtAuthGuard y observabilidad (OpenTelemetry y Prometheus)",
+  "description": "Piezas NestJS compartidas: Event Bus (RabbitMQ con reintentos y DLQ), Outbox, consumers idempotentes y observabilidad (OpenTelemetry y Prometheus)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -30,14 +30,12 @@
   "peerDependencies": {
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
-    "@nestjs/jwt": "^11.0.0",
     "express": "^5.0.0",
     "typeorm": "^0.3.20"
   },
   "devDependencies": {
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
-    "@nestjs/jwt": "^11.0.0",
     "@types/amqplib": "^0.10.6",
     "@types/express": "^5.0.0",
     "@types/jest": "^29.5.14",
