@@ -1,0 +1,77 @@
+[
+  {
+    "name": "sin payload.orderId",
+    "event": {
+      "eventId": "00000000-0000-4000-8000-000000000001",
+      "type": "order.created",
+      "version": 1,
+      "occurredAt": "2026-01-15T10:00:00.000Z",
+      "correlationId": "contract-test-corr",
+      "payload": {
+        "userId": "22222222-2222-4222-8222-222222222222",
+        "items": [
+          { "productId": "33333333-3333-4333-8333-333333333333", "quantity": 2, "unitPrice": 1999 }
+        ],
+        "total": 3998,
+        "paymentToken": "tok_visa"
+      }
+    }
+  },
+  {
+    "name": "orderId no es UUID",
+    "event": {
+      "eventId": "00000000-0000-4000-8000-000000000001",
+      "type": "order.created",
+      "version": 1,
+      "occurredAt": "2026-01-15T10:00:00.000Z",
+      "correlationId": "contract-test-corr",
+      "payload": {
+        "orderId": "x",
+        "userId": "22222222-2222-4222-8222-222222222222",
+        "items": [
+          { "productId": "33333333-3333-4333-8333-333333333333", "quantity": 2, "unitPrice": 1999 }
+        ],
+        "total": 3998,
+        "paymentToken": "tok_visa"
+      }
+    }
+  },
+  {
+    "name": "versión no soportada",
+    "event": {
+      "eventId": "00000000-0000-4000-8000-000000000001",
+      "type": "order.created",
+      "version": 99,
+      "occurredAt": "2026-01-15T10:00:00.000Z",
+      "correlationId": "contract-test-corr",
+      "payload": {
+        "orderId": "11111111-1111-4111-8111-111111111111",
+        "userId": "22222222-2222-4222-8222-222222222222",
+        "items": [
+          { "productId": "33333333-3333-4333-8333-333333333333", "quantity": 2, "unitPrice": 1999 }
+        ],
+        "total": 3998,
+        "paymentToken": "tok_visa"
+      }
+    }
+  },
+  {
+    "name": "eventId no es UUID",
+    "event": {
+      "eventId": "abc",
+      "type": "order.created",
+      "version": 1,
+      "occurredAt": "2026-01-15T10:00:00.000Z",
+      "correlationId": "contract-test-corr",
+      "payload": {
+        "orderId": "11111111-1111-4111-8111-111111111111",
+        "userId": "22222222-2222-4222-8222-222222222222",
+        "items": [
+          { "productId": "33333333-3333-4333-8333-333333333333", "quantity": 2, "unitPrice": 1999 }
+        ],
+        "total": 3998,
+        "paymentToken": "tok_visa"
+      }
+    }
+  }
+]

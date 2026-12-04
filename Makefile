@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: up down test e2e seed logs ps check-dbs proto
+.PHONY: up down clean test e2e seed logs ps check-dbs proto load
 
 .env:
 	cp .env.example .env
@@ -10,6 +10,11 @@ up: .env
 
 down:
 	$(COMPOSE) down
+
+# Baja el stack y borra los volúmenes (BD, colas, Grafana). Equivale a `docker compose down -v`;
+# `make down -v` no sirve porque make interpreta -v como --version.
+clean:
+	$(COMPOSE) down -v
 
 # Unitarias + integración (Testcontainers) + e2e. Requiere `make up` y `make seed`.
 test:
@@ -46,3 +51,10 @@ proto:
 
 check-dbs:
 	$(COMPOSE) exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d postgres -tAc "SELECT datname FROM pg_database WHERE datname LIKE '"'"'%\_db'"'"' ORDER BY 1"'
+
+# Carga sobre POST /api/orders con k6 (contenedor grafana/k6 en la red del compose).
+# Variables: RATE (pedidos/s, 4), DURATION (1m), PAYMENT_TOKEN (tok_chargeDeclined).
+load:
+	docker run --rm -i --network techstore-net -v $(CURDIR)/tests/load:/scripts:ro \
+	  -e RATE=$(or $(RATE),4) -e DURATION=$(or $(DURATION),1m) -e PAYMENT_TOKEN=$(or $(PAYMENT_TOKEN),tok_chargeDeclined) \
+	  grafana/k6:1.4.2 run /scripts/orders.k6.js

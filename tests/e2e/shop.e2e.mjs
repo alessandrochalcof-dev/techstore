@@ -1,13 +1,16 @@
 // E2E de compra en el navegador (Playwright + node:test) contra el stack levantado:
+// registro de un cliente nuevo → compra CONFIRMED; stock insuficiente → CANCELLED; remote caído.
 // Catálogo → Carrito solo por CustomEvent, checkout validado, pedido en vivo por SSE.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { chromium } from 'playwright';
+import { compose, waitHealthy } from './stack.mjs';
 import { productInStock } from './stock.mjs';
 
 const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
-const EMAIL = process.env.CUSTOMER_EMAIL ?? 'cliente@techstore.dev';
-const PASSWORD = process.env.CUSTOMER_PASSWORD ?? 'change_me_cliente';
+const ORDERS_REMOTE = process.env.E2E_MFE_ORDERS_URL ?? 'http://localhost:3003';
+const EMAIL = `comprador-${Date.now()}@techstore.dev`;
+const PASSWORD = 'Compra-E2E-2026';
 const MFE_EVENTS = ['cart:item-added', 'cart:updated', 'cart:cleared', 'order:created'];
 
 describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => {
@@ -82,7 +85,12 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
         window.addEventListener(n, (e) => window.__mfeEvents.push([n, e.detail]));
     }, MFE_EVENTS);
 
-    await page.goto(`${SHELL}/login`);
+    // Cliente nuevo: registro desde el Shell y luego inicio de sesión.
+    await page.goto(`${SHELL}/register`);
+    await page.getByLabel('Email').fill(EMAIL);
+    await page.getByLabel('Contraseña').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Crear cuenta' }).click();
+    await page.waitForURL(`${SHELL}/login`);
     await page.getByLabel('Email').fill(EMAIL);
     await page.getByLabel('Contraseña').fill(PASSWORD);
     await page.getByRole('button', { name: 'Entrar' }).click();
@@ -148,7 +156,27 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
     const statuses = await page
       .getByTestId('order-row')
       .locator('[data-testid="order-status"]')
-      .evaluateAll((els) => els.slice(0, 2).map((e) => e.dataset.status));
+      .evaluateAll((els) => els.map((e) => e.dataset.status));
+    // Cliente recién registrado: exactamente sus dos pedidos, el más reciente primero.
     assert.deepEqual(statuses, ['CANCELLED', 'CONFIRMED']);
+  });
+
+  it('si mfe-orders se cae, catálogo y carrito siguen funcionando', async () => {
+    compose('stop', 'mfe-orders');
+    try {
+      await waitHealthy(ORDERS_REMOTE, false);
+      // Misma sesión, recarga completa: el remote ya no se puede cargar.
+      const fresh = page;
+      await fresh.goto(`${SHELL}/orders`);
+      await fresh.getByTestId('remote-fallback').waitFor();
+      await fresh.getByRole('link', { name: 'Catálogo', exact: true }).click();
+      await fresh.getByTestId('add-to-cart').first().click();
+      await fresh.getByTestId('cart-count').filter({ hasText: /^1$/ }).waitFor();
+      await fresh.getByRole('link', { name: /^Carrito/ }).click();
+      await fresh.getByRole('button', { name: 'Ir a pagar' }).waitFor();
+    } finally {
+      compose('start', 'mfe-orders');
+      await waitHealthy(ORDERS_REMOTE, true);
+    }
   });
 });

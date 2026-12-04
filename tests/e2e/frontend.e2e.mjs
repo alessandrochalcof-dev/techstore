@@ -2,33 +2,13 @@
 // con el Shell (:3000), el remote mfe-catalog (:3001) y Kong (:8000).
 // Comprueba registro, login, navegación del catálogo y el fallback cuando el remote se apaga.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { after, before, describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { compose, waitHealthy } from './stack.mjs';
 
 const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
 const REMOTE = process.env.E2E_MFE_CATALOG_URL ?? 'http://localhost:3001';
 const CART = process.env.E2E_MFE_CART_URL ?? 'http://localhost:3002';
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const COMPOSE = ['compose', '--env-file', '.env', '-f', 'infra/docker-compose.yml'];
-
-const compose = (...args) =>
-  execFileSync('docker', [...COMPOSE, ...args], { cwd: ROOT, stdio: 'pipe' });
-
-async function waitHealthy(url, up, timeoutMs = 30000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const ok = await fetch(`${url}/health`).then(
-      (r) => r.ok,
-      () => false,
-    );
-    if (ok === up) return;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  throw new Error(`${url} no quedó ${up ? 'arriba' : 'abajo'}`);
-}
-
 describe('Frontend: Shell + mfe-catalog', () => {
   let browser;
   let page;

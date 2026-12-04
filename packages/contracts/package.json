@@ -9,22 +9,29 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./proto/*": "./proto/*"
+    "./proto/*": "./proto/*",
+    "./schemas/*": "./schemas/*",
+    "./fixtures/*": "./fixtures/*"
   },
   "files": [
     "dist",
-    "proto"
+    "proto",
+    "schemas",
+    "fixtures"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src test",
-    "test": "vitest run"
+    "test": "tsc -p tsconfig.build.json && vitest run",
+    "export": "node scripts/export-contracts.mjs"
   },
   "dependencies": {
     "zod": "^3.24.1"
   },
   "devDependencies": {
-    "vitest": "^2.1.8"
+    "prettier": "^3.10.2",
+    "vitest": "^2.1.8",
+    "zod-to-json-schema": "^3.25.2"
   }
 }

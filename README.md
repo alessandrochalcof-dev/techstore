@@ -5,33 +5,53 @@ Contexto completo y reglas del proyecto: [CLAUDE.md](CLAUDE.md). Decisiones: [do
 
 ## Requisitos
 
-- Docker con Compose v2.20+
-- Node.js 22 y pnpm 10 (`corepack enable`)
+- Docker con Compose v2.20+ (unos 8 GB de RAM libres para los ~20 contenedores)
+- Node.js 22 y pnpm 10 (`corepack enable`), Go 1.26 solo para las pruebas de los servicios Go
 - make
 
-## Arranque rápido
+## Arranque
 
 ```bash
 cp .env.example .env   # ajusta las contraseñas
-make up                # levanta Postgres, RabbitMQ y Redis y espera a que estén sanos
-make check-dbs         # lista las 5 bases: auth_db, catalog_db, inventory_db, orders_db, payments_db
+make up                # construye y levanta todo; espera a que cada servicio esté sano
+make seed              # admin, cliente, 30 productos y su stock (idempotente)
 ```
 
+Abre http://localhost:3000 e inicia sesión con un usuario de prueba, o regístrate.
 `docker compose up` desde la raíz también funciona (incluye `infra/docker-compose.yml`).
+Para empezar de cero (borra BD, colas y Grafana): `make clean && make up && make seed`.
 
-| Servicio            | URL / puerto                                |
-| ------------------- | ------------------------------------------- |
-| PostgreSQL 16       | `localhost:5432`                            |
-| RabbitMQ (AMQP)     | `localhost:5672`                            |
-| RabbitMQ Management | http://localhost:15672 (usuario del `.env`) |
-| Redis               | `localhost:6379`                            |
-| Shell (frontend)    | http://localhost:3000                       |
-| Remote Catálogo     | http://localhost:3001 (`remoteEntry.js`)    |
-| Remote Carrito      | http://localhost:3002 (`remoteEntry.js`)    |
-| Remote Pedidos      | http://localhost:3003 (`remoteEntry.js`)    |
-| Grafana             | http://localhost:3300 (usuario del `.env`)  |
-| Jaeger (trazas)     | http://localhost:16686                      |
-| Prometheus          | http://localhost:9090                       |
+### Usuarios de prueba (`make seed`)
+
+| Rol      | Email                   | Contraseña (`.env.example`) |
+| -------- | ----------------------- | --------------------------- |
+| admin    | `admin@techstore.dev`   | `change_me_admin`           |
+| customer | `cliente@techstore.dev` | `change_me_cliente`         |
+
+Se toman de `ADMIN_*` y `CUSTOMER_*` del `.env`. Pagos de prueba: `tok_visa` aprueba,
+`tok_chargeDeclined` y `tok_insufficientFunds` rechazan (en el checkout, «Visa de prueba» /
+«Tarjeta rechazada»). La _PlayStation 5 Slim_ tiene 1 unidad para provocar el caso CANCELLED.
+
+### URLs
+
+| Servicio                | URL / puerto                                         |
+| ----------------------- | ---------------------------------------------------- |
+| **Tienda (Shell)**      | http://localhost:3000                                |
+| Remotes Catálogo        | http://localhost:3001 (`remoteEntry.js`)             |
+| Remote Carrito          | http://localhost:3002 (`remoteEntry.js`)             |
+| Remote Pedidos          | http://localhost:3003 (`remoteEntry.js`)             |
+| **API Gateway (Kong)**  | http://localhost:8000/api · gRPC `localhost:9080`    |
+| Swagger de Auth         | http://localhost:8000/api/auth/docs                  |
+| **Grafana**             | http://localhost:3300 (`GRAFANA_ADMIN_*` del `.env`) |
+| **Jaeger** (trazas)     | http://localhost:16686                               |
+| Prometheus              | http://localhost:9090                                |
+| **RabbitMQ Management** | http://localhost:15672 (`RABBITMQ_*` del `.env`)     |
+| PostgreSQL 16           | `localhost:5432`                                     |
+| RabbitMQ (AMQP)         | `localhost:5672`                                     |
+| Redis                   | `localhost:6379`                                     |
+
+Los microservicios no publican puertos: solo se llega a ellos a través de Kong. Arquitectura,
+secuencia de «Comprar», eventos y datos: [docs/arquitectura.md](docs/arquitectura.md).
 
 ## Auth vía API Gateway (Kong, puerto 8000)
 
@@ -187,21 +207,58 @@ varias peticiones a la vez), reintenta una vez y, si el refresh falla, cierra la
 
 ## Comandos
 
-| Comando     | Qué hace                                                                         |
-| ----------- | -------------------------------------------------------------------------------- |
-| `make up`   | Levanta la infraestructura en segundo plano                                      |
-| `make down` | Detiene los contenedores (conserva volúmenes)                                    |
-| `make test` | Unitarias + integración (Testcontainers) + e2e; requiere `make up` y `make seed` |
-| `make e2e`  | Saga vía Kong, observabilidad (traza, métricas, logs) y frontend con Playwright  |
-| `make seed` | Crea el usuario admin                                                            |
-| `make logs` | Sigue los logs de todos los contenedores                                         |
-
-La prueba del frontend usa Playwright: la primera vez instala el navegador con
-`pnpm --filter @techstore/e2e exec playwright install chromium`. Apaga y vuelve a encender
-`mfe-catalog` y `mfe-cart` para comprobar los fallbacks.
+| Comando      | Qué hace                                                                                                         |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `make up`    | Construye y levanta todo el stack y espera a que esté sano                                                       |
+| `make down`  | Detiene los contenedores (conserva volúmenes)                                                                    |
+| `make clean` | `docker compose down -v`: borra también los volúmenes (`make down -v` no sirve: make toma `-v` como `--version`) |
+| `make seed`  | Usuarios de prueba, 30 productos y su stock (idempotente)                                                        |
+| `make test`  | Unitarias + contrato + integración + e2e; requiere `make up` y `make seed`                                       |
+| `make e2e`   | Solo las e2e contra el stack levantado                                                                           |
+| `make load`  | Prueba de carga k6 sobre `POST /api/orders`                                                                      |
+| `make logs`  | Sigue los logs de todos los contenedores                                                                         |
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
-Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml down -v` y `make up`.
+
+## Pruebas
+
+| Nivel       | Qué cubre                                                                                                                                                                                                                                                            | Cómo                                              |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Unitarias   | Servicios, guards, saga, reintentos/DLQ, métricas, frontend (Vitest/Jest/`go test`)                                                                                                                                                                                  | `pnpm test`                                       |
+| Contrato    | Esquemas de eventos de `packages/contracts`: cada consumer (Order, Payment, Notification y el de Go en Inventory) acepta los ejemplos publicados y rechaza como error permanente los que rompen el contrato; los producers (Order, Inventory) emiten eventos válidos | dentro de `pnpm test`                             |
+| Integración | Cada servicio con su Postgres/RabbitMQ/Redis reales (Testcontainers)                                                                                                                                                                                                 | `pnpm --filter @techstore/<svc> test:integration` |
+| E2E         | Saga vía Kong; observabilidad (traza única, métricas, logs); navegador con Playwright: registro → compra CONFIRMED, stock insuficiente → CANCELLED, remotes caídos (catálogo, carrito, pedidos) sin tumbar el resto                                                  | `make e2e`                                        |
+| Carga       | k6 sobre `POST /api/orders` (umbrales: p95 < 500 ms, sin 5xx)                                                                                                                                                                                                        | `make load`                                       |
+
+- Playwright: la primera vez, `pnpm --filter @techstore/e2e exec playwright install chromium`.
+- Contratos para otros lenguajes: `pnpm --filter @techstore/contracts export` regenera
+  `packages/contracts/schemas/*.json` (JSON Schema) y `fixtures/`; la prueba de contrato falla si
+  quedan desactualizados respecto a los esquemas Zod.
+- **CI** (`.github/workflows/ci.yml`): lint + tipos + formato, unitarias y de contrato,
+  integración por servicio (matriz), build de las 10 imágenes (caché de buildx) y, si todo pasa,
+  E2E con el stack completo y una carga corta de k6.
+
+### Carga con k6 y escalado horizontal
+
+```bash
+make load                              # 4 pedidos/s durante 1 min (RATE=… DURATION=…)
+docker compose --env-file .env -f infra/docker-compose.yml up -d --wait --scale order=3
+make load RATE=4 DURATION=2m
+```
+
+- k6 corre en un contenedor (`grafana/k6`) dentro de la red del compose. Por defecto paga con
+  `tok_chargeDeclined`: cada pedido recorre la saga completa pero termina compensando, así que la
+  prueba **no agota el stock**. `PAYMENT_TOKEN=tok_visa` para pedidos confirmados.
+- Kong limita a `GLOBAL_RATE_LIMIT_PER_MINUTE` (300) por IP: con más de 5 pedidos/s llegan 429.
+  Para medir más carga, sube ese valor en `.env` y recrea Kong.
+- `--scale order=3` funciona sin tocar nada porque Order no publica puertos ni tiene
+  `container_name`: Kong resuelve `order` por DNS de Docker y reparte entre las réplicas (TTL de
+  5 s); las tres compiten por las mismas colas (consumidores competidores, un mensaje lo procesa
+  una sola réplica) y el relay del Outbox usa `FOR UPDATE SKIP LOCKED`, así que ninguna publica
+  dos veces el mismo evento. Lo mismo vale para payment, notification, catalog e inventory.
+  Notification: el SSE de cada usuario llega a todas las réplicas porque cada una tiene su cola
+  efímera propia. En Grafana, «Peticiones por servicio» suma las réplicas (Prometheus las
+  descubre por DNS).
 
 ## Estructura
 
@@ -210,7 +267,9 @@ apps/       shell, mfe-catalog, mfe-cart, mfe-orders
 services/   auth, catalog, inventory, order, payment, notification
 gateway/    Kong DB-less
 packages/   contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui, session
-tests/e2e/  saga completa (vía Kong) y frontend (Playwright) contra el stack
+tests/e2e/  saga (vía Kong), observabilidad y navegador (Playwright) contra el stack
+tests/load/ script k6 de POST /api/orders
+.github/    CI (GitHub Actions)
 infra/      docker-compose, init de Postgres, Dockerfiles comunes (NestJS y SPA), nginx y
             observabilidad (Prometheus, Grafana provisionado, plugins de RabbitMQ)
 docs/       decisiones y documentación
@@ -220,5 +279,6 @@ docs/       decisiones y documentación
 
 `packages/contracts` define el sobre común de eventos (`eventId`, `type`, `version`,
 `occurredAt`, `correlationId`, `payload`), un esquema Zod por routing key y versión, y
-`parseEvent(routingKey, data)` para validar mensajes entrantes. `proto/inventory.proto`
+`parseEvent(routingKey, data)` para validar mensajes entrantes. Se exportan también como JSON
+Schema (`schemas/`) con ejemplos válidos e inválidos (`fixtures/`) para la prueba de contrato. `proto/inventory.proto`
 define `CheckStock`, `ReserveStock` y `ReleaseStock`.

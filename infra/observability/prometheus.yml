@@ -4,15 +4,21 @@ global:
   evaluation_interval: 5s
 
 scrape_configs:
+  # Descubrimiento por DNS de Docker: con `--scale order=3` se recogen las tres réplicas.
   - job_name: services
-    static_configs:
-      - targets:
-          - auth:3000
-          - catalog:8080
-          - inventory:8081
-          - order:3000
-          - payment:3000
-          - notification:3000
+    dns_sd_configs:
+      - names: [auth, order, payment, notification]
+        type: A
+        port: 3000
+        refresh_interval: 15s
+      - names: [catalog]
+        type: A
+        port: 8080
+        refresh_interval: 15s
+      - names: [inventory]
+        type: A
+        port: 8081
+        refresh_interval: 15s
 
   - job_name: kong
     static_configs:

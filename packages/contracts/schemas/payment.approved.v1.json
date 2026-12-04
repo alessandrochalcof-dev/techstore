@@ -1,0 +1,29 @@
+{
+  "$ref": "#/definitions/payment.approved.v1",
+  "definitions": {
+    "payment.approved.v1": {
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "format": "uuid" },
+        "type": { "type": "string", "const": "payment.approved" },
+        "version": { "type": "number", "const": 1 },
+        "occurredAt": { "type": "string", "format": "date-time" },
+        "correlationId": { "type": "string", "minLength": 1 },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "orderId": { "type": "string", "format": "uuid" },
+            "userId": { "type": "string", "format": "uuid" },
+            "paymentId": { "type": "string", "format": "uuid" },
+            "amount": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["orderId", "userId", "paymentId", "amount"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["eventId", "type", "version", "occurredAt", "correlationId", "payload"],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

@@ -27,6 +27,6 @@ export class MetricsModule implements NestModule {
   }
 
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(httpMetricsMiddleware).forRoutes('*');
+    consumer.apply(httpMetricsMiddleware).forRoutes('{*splat}');
   }
 }

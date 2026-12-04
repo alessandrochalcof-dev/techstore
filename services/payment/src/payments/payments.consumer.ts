@@ -14,7 +14,7 @@ export const PaymentQueues = {
   StockReserved: 'payment.stock-reserved',
 } as const;
 
-function decode<T>(routingKey: string, msg: ConsumeMessage): T {
+export function decode<T>(routingKey: string, msg: ConsumeMessage): T {
   try {
     return parseEvent(routingKey, JSON.parse(msg.content.toString())) as T;
   } catch (err) {
