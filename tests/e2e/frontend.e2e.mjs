@@ -3,7 +3,7 @@
 // Comprueba registro, login, navegación del catálogo y el fallback cuando el remote se apaga.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 import { loginInBrowser, registerInBrowser } from './keycloak.mjs';
 import { compose, waitHealthy } from './stack.mjs';
 
@@ -17,7 +17,7 @@ describe('Frontend: Shell + mfe-catalog', () => {
   const password = 'Secreta123!';
 
   before(async () => {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     page = await browser.newPage();
   });
 

@@ -4,9 +4,9 @@ const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { DefinePlugin, container } = require('webpack');
 const deps = require('./package.json').dependencies;
 
-const API_URL = process.env.API_URL ?? 'http://localhost:8000/api';
+const API_URL = process.env.API_URL ?? 'https://localhost:8000/api';
 const KEYCLOAK_REALM_URL =
-  process.env.KEYCLOAK_REALM_URL ?? 'http://localhost:8180/realms/techstore';
+  process.env.KEYCLOAK_REALM_URL ?? 'https://localhost:8180/realms/techstore';
 const MFE_CATALOG_URL = process.env.MFE_CATALOG_URL ?? 'http://localhost:3001';
 const MFE_CART_URL = process.env.MFE_CART_URL ?? 'http://localhost:3002';
 const MFE_ORDERS_URL = process.env.MFE_ORDERS_URL ?? 'http://localhost:3003';

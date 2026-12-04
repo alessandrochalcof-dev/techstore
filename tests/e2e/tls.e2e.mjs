@@ -13,7 +13,8 @@ const CA = readFileSync(
   fileURLToPath(new URL('../../infra/certs/ca.crt', import.meta.url)),
   'utf8',
 );
-// Otra CA cualquiera (las raíces públicas del sistema): no firmó nuestros certificados.
+// Otra CA cualquiera (las raíces públicas del sistema): no firmó nuestros certificados. Se pasa
+// explícita porque `make e2e` exporta NODE_EXTRA_CA_CERTS con la CA local.
 const OTHER_CA = rootCertificates.join('\n');
 
 describe('TLS hacia PostgreSQL', () => {
@@ -46,7 +47,6 @@ describe('TLS hacia PostgreSQL', () => {
 
   it('sin la CA correcta el cliente no puede conectar', async () => {
     await assert.rejects(connect({ ca: OTHER_CA, rejectUnauthorized: true }), /certificate/);
-    await assert.rejects(connect({ rejectUnauthorized: true }), /certificate/);
   });
 });
 
@@ -67,7 +67,6 @@ describe('TLS hacia RabbitMQ (amqps)', () => {
       connect(`amqps://${auth}@localhost:${port}`, { ca: [OTHER_CA] }),
       /certificate/,
     );
-    await assert.rejects(connect(`amqps://${auth}@localhost:${port}`, {}), /certificate/);
   });
 
   it('no hay listener AMQP en claro: solo amqp/ssl en 5671', () => {

@@ -40,21 +40,21 @@ Los crea Keycloak al importar `infra/keycloak/realm-techstore.json` con `ADMIN_*
 
 ### URLs
 
-| Servicio                | URL / puerto                                                            |
-| ----------------------- | ----------------------------------------------------------------------- |
-| **Tienda (Shell)**      | http://localhost:3000                                                   |
-| Remotes Catálogo        | http://localhost:3001 (`remoteEntry.js`)                                |
-| Remote Carrito          | http://localhost:3002 (`remoteEntry.js`)                                |
-| Remote Pedidos          | http://localhost:3003 (`remoteEntry.js`)                                |
-| **API Gateway (Kong)**  | http://localhost:8000/api · gRPC `localhost:9080`                       |
-| Keycloak (OIDC)         | http://localhost:8180 · consola `/admin` (`KEYCLOAK_ADMIN*` del `.env`) |
-| **Grafana**             | http://localhost:3300 (`GRAFANA_ADMIN_*` del `.env`)                    |
-| **Jaeger** (trazas)     | http://localhost:16686                                                  |
-| Prometheus              | http://localhost:9090                                                   |
-| **RabbitMQ Management** | http://localhost:15672 (`RABBITMQ_*` del `.env`)                        |
-| PostgreSQL 16           | `localhost:5432`                                                        |
-| RabbitMQ (AMQPS)        | `localhost:5671` (solo TLS, valida con `infra/certs/ca.crt`)            |
-| Redis                   | `localhost:6379`                                                        |
+| Servicio                | URL / puerto                                                             |
+| ----------------------- | ------------------------------------------------------------------------ |
+| **Tienda (Shell)**      | http://localhost:3000                                                    |
+| Remotes Catálogo        | http://localhost:3001 (`remoteEntry.js`)                                 |
+| Remote Carrito          | http://localhost:3002 (`remoteEntry.js`)                                 |
+| Remote Pedidos          | http://localhost:3003 (`remoteEntry.js`)                                 |
+| **API Gateway (Kong)**  | https://localhost:8000/api · gRPC con TLS `localhost:9080`               |
+| Keycloak (OIDC)         | https://localhost:8180 · consola `/admin` (`KEYCLOAK_ADMIN*` del `.env`) |
+| **Grafana**             | http://localhost:3300 (`GRAFANA_ADMIN_*` del `.env`)                     |
+| **Jaeger** (trazas)     | http://localhost:16686                                                   |
+| Prometheus              | http://localhost:9090                                                    |
+| **RabbitMQ Management** | http://localhost:15672 (`RABBITMQ_*` del `.env`)                         |
+| PostgreSQL 16           | `localhost:5432`                                                         |
+| RabbitMQ (AMQPS)        | `localhost:5671` (solo TLS, valida con `infra/certs/ca.crt`)             |
+| Redis                   | `localhost:6379`                                                         |
 
 Los microservicios no publican puertos: solo se llega a ellos a través de Kong. Arquitectura,
 secuencia de «Comprar», eventos y datos: [docs/arquitectura.md](docs/arquitectura.md).
@@ -72,11 +72,12 @@ Keycloak reemplaza al Auth Service propio. Al arrancar importa el realm `techsto
 
 ```bash
 set -a; . ./.env; set +a
-TOKEN=$(curl -s localhost:8180/realms/techstore/protocol/openid-connect/token \
+export CURL_CA_BUNDLE=$PWD/infra/certs/ca.crt   # curl confía en la CA local (Kong y Keycloak por HTTPS)
+TOKEN=$(curl -s https://localhost:8180/realms/techstore/protocol/openid-connect/token \
   -d grant_type=password -d client_id=techstore-tests -d client_secret=$KEYCLOAK_TESTS_CLIENT_SECRET \
   -d username=$CUSTOMER_EMAIL -d password=$CUSTOMER_PASSWORD -d scope=openid | jq -r .access_token)
-curl localhost:8000/api/auth/me -H "Authorization: Bearer $TOKEN"   # 200: perfil (userinfo de Keycloak)
-curl -i localhost:8000/api/auth/me                                    # 401 (lo corta Kong)
+curl https://localhost:8000/api/auth/me -H "Authorization: Bearer $TOKEN"   # 200: perfil (userinfo de Keycloak)
+curl -i https://localhost:8000/api/auth/me                                    # 401 (lo corta Kong)
 ```
 
 - `iss` es siempre `KEYCLOAK_PUBLIC_URL/realms/techstore` (hostname fijo), tanto para el navegador
@@ -109,12 +110,17 @@ del servicio y `localhost`). Las llaves privadas no se versionan. Cada contenedo
 conexión TLS monta solo `ca.crt` en `/etc/techstore/tls/ca.crt` (Node: `NODE_EXTRA_CA_CERTS`).
 Nunca se desactiva la verificación (`rejectUnauthorized: false`, `InsecureSkipVerify`).
 
-| Salto                             | Cómo                                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Servicios / Keycloak → PostgreSQL | `ssl=on` (TLS ≥ 1.2); `pg_hba.conf` rechaza toda conexión TCP sin TLS (`hostnossl … reject`). Clientes con `sslmode=verify-full` (`DB_SSLMODE`, `DB_SSLROOTCERT`; JDBC de Keycloak igual).                                                                                                                                                                    |
-| Servicios → RabbitMQ              | Solo listener `amqps` en 5671 (TLS 1.2/1.3); el TCP en claro (5672) está desactivado. Node (amqplib) valida con `NODE_EXTRA_CA_CERTS` y el nombre del host; Go (amqp091) con `SSL_CERT_FILE`.                                                                                                                                                                 |
-| Order / Kong → Inventory (gRPC)   | Inventory solo sirve gRPC con TLS (`GRPC_TLS_CERT`/`GRPC_TLS_KEY`, obligatorios). Order usa `credentials.createSsl` con `INVENTORY_GRPC_CA` (valida CA y nombre `inventory`). Kong (`grpcs://`) valida con `grpc_ssl_verify` + `grpc_ssl_trusted_certificate` (Kong OSS no admite `tls_verify` en gRPC).                                                      |
-| Kong → servicios (HTTPS)          | Catalog, Order, Payment y Notification solo sirven HTTPS (`TLS_CERT`/`TLS_KEY`, obligatorios). Kong usa `https://` con `tls_verify` y la CA como `ca_certificate` (valida cadena y nombre). Order/Inventory → Catalog, Prometheus (`tls_config` con `server_name`) y los healthchecks (`https://localhost`) también validan la CA. Sin mTLS (ver decisiones). |
+| Salto                                  | Cómo                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Servicios / Keycloak → PostgreSQL      | `ssl=on` (TLS ≥ 1.2); `pg_hba.conf` rechaza toda conexión TCP sin TLS (`hostnossl … reject`). Clientes con `sslmode=verify-full` (`DB_SSLMODE`, `DB_SSLROOTCERT`; JDBC de Keycloak igual).                                                                                                                                                                                                                                                      |
+| Servicios → RabbitMQ                   | Solo listener `amqps` en 5671 (TLS 1.2/1.3); el TCP en claro (5672) está desactivado. Node (amqplib) valida con `NODE_EXTRA_CA_CERTS` y el nombre del host; Go (amqp091) con `SSL_CERT_FILE`.                                                                                                                                                                                                                                                   |
+| Order / Kong → Inventory (gRPC)        | Inventory solo sirve gRPC con TLS (`GRPC_TLS_CERT`/`GRPC_TLS_KEY`, obligatorios). Order usa `credentials.createSsl` con `INVENTORY_GRPC_CA` (valida CA y nombre `inventory`). Kong (`grpcs://`) valida con `grpc_ssl_verify` + `grpc_ssl_trusted_certificate` (Kong OSS no admite `tls_verify` en gRPC).                                                                                                                                        |
+| Kong → servicios (HTTPS)               | Catalog, Order, Payment y Notification solo sirven HTTPS (`TLS_CERT`/`TLS_KEY`, obligatorios). Kong usa `https://` con `tls_verify` y la CA como `ca_certificate` (valida cadena y nombre). Order/Inventory → Catalog, Prometheus (`tls_config` con `server_name`) y los healthchecks (`https://localhost`) también validan la CA. Sin mTLS (ver decisiones).                                                                                   |
+| Navegador / clientes → Kong y Keycloak | Kong solo escucha TLS (8000 REST, 9080 gRPC; certificado `kong`). Keycloak solo HTTPS (8443, publicado en 8180; su `/health` de gestión, 9000, queda en HTTP interno). `iss` = `https://localhost:8180/realms/techstore` para navegador y servicios (hostname fijo); los servicios leen la JWKS por `https://keycloak:8443`. Kong descarga la clave del realm con `openssl s_client` validando CA y nombre, y valida el upstream de `userinfo`. |
+
+El navegador debe confiar en `infra/certs/ca.crt` (impórtala como CA de confianza en el sistema o en el
+navegador para desarrollo). Las e2e de Playwright fijan solo las claves públicas (SPKI) de los
+certificados de Kong y Keycloak, y Node usa `NODE_EXTRA_CA_CERTS` (lo exporta `make e2e`).
 
 Comprobación: `pnpm --filter @techstore/e2e e2e:tls` (con la CA conecta; sin TLS o con otra CA,
 falla), `SELECT ssl, version FROM pg_stat_ssl` en Postgres y `rabbitmqctl list_connections name ssl
@@ -123,11 +129,11 @@ ssl_protocol` en RabbitMQ.
 ## Catálogo vía Kong
 
 ```bash
-curl 'localhost:8000/api/products?page=1&pageSize=12'          # listado paginado (público)
-curl 'localhost:8000/api/products?q=sony&category=audio'        # búsqueda por texto + categoría
-curl localhost:8000/api/products/categories                     # categorías disponibles
-curl localhost:8000/api/products/<id>                           # detalle
-curl -X POST localhost:8000/api/products -H "Authorization: Bearer <token admin>" \
+curl 'https://localhost:8000/api/products?page=1&pageSize=12'          # listado paginado (público)
+curl 'https://localhost:8000/api/products?q=sony&category=audio'        # búsqueda por texto + categoría
+curl https://localhost:8000/api/products/categories                     # categorías disponibles
+curl https://localhost:8000/api/products/<id>                           # detalle
+curl -X POST https://localhost:8000/api/products -H "Authorization: Bearer <token admin>" \
   -H 'Content-Type: application/json' \
   -d '{"sku":"ACC-001","name":"Cable USB-C","category":"accesorios","brand":"Anker","priceCents":1299}'
 ```
@@ -141,11 +147,11 @@ curl -X POST localhost:8000/api/products -H "Authorization: Bearer <token admin>
 
 ```bash
 TOKEN=<accessToken del cliente>
-curl -X POST localhost:8000/api/orders -H "Authorization: Bearer $TOKEN" \
+curl -X POST https://localhost:8000/api/orders -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"items":[{"productId":"<id>","quantity":1}],
   "shippingAddress":{"fullName":"Ana","line1":"Av. 1","city":"Lima","phone":"987654321"}}'  # 201 PENDING
-curl localhost:8000/api/orders -H "Authorization: Bearer $TOKEN"          # solo mis pedidos
-curl localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
+curl https://localhost:8000/api/orders -H "Authorization: Bearer $TOKEN"          # solo mis pedidos
+curl https://localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
 ```
 
 1. Order valida el DTO (`shippingAddress` opcional), toma precios de Catalog (REST) y consulta `CheckStock` (gRPC; 503 si Inventory no responde). La consulta es orientativa: la reserva de Inventory decide y, sin stock, el pedido termina **CANCELLED** con el motivo.
@@ -163,7 +169,7 @@ curl localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
 ### Notificaciones en tiempo real (SSE)
 
 ```bash
-curl -N localhost:8000/api/notifications/stream -H "Authorization: Bearer $TOKEN"
+curl -N https://localhost:8000/api/notifications/stream -H "Authorization: Bearer $TOKEN"
 ```
 
 El token va **solo en la cabecera** `Authorization` (Kong y Notification rechazan `?access_token=`,
@@ -178,7 +184,7 @@ Tras `make seed`, la _PlayStation 5 Slim_ tiene 1 unidad: dos pedidos simultáne
 ### gRPC vía Kong (demostración REST vs gRPC)
 
 ```bash
-grpcurl -plaintext -import-path packages/contracts/proto -proto inventory.proto \
+grpcurl -cacert infra/certs/ca.crt -import-path packages/contracts/proto -proto inventory.proto \
   -d '{"items":[{"product_id":"<id>","quantity":2}]}' \
   localhost:9080 techstore.inventory.v1.InventoryService/CheckStock
 ```

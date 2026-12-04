@@ -1,6 +1,6 @@
 // Tokens reales de Keycloak para las pruebas automáticas. Usa el cliente confidencial
 // `techstore-tests` con password grant: SOLO pruebas (el Shell usa Authorization Code + PKCE).
-const KEYCLOAK = process.env.KEYCLOAK_PUBLIC_URL ?? 'http://localhost:8180';
+const KEYCLOAK = process.env.KEYCLOAK_PUBLIC_URL ?? 'https://localhost:8180';
 const REALM = process.env.KEYCLOAK_REALM ?? 'techstore';
 
 export const CUSTOMER = {

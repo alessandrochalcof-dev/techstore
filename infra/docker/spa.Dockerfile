@@ -21,12 +21,12 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 
 FROM deps AS build
 ARG APP
-ARG API_URL=http://localhost:8000/api
+ARG API_URL=https://localhost:8000/api
 ARG SHELL_URL=http://localhost:3000
 ARG MFE_CATALOG_URL=http://localhost:3001
 ARG MFE_CART_URL=http://localhost:3002
 ARG MFE_ORDERS_URL=http://localhost:3003
-ARG KEYCLOAK_REALM_URL=http://localhost:8180/realms/techstore
+ARG KEYCLOAK_REALM_URL=https://localhost:8180/realms/techstore
 ENV KEYCLOAK_REALM_URL=${KEYCLOAK_REALM_URL} API_URL=${API_URL} SHELL_URL=${SHELL_URL} MFE_CATALOG_URL=${MFE_CATALOG_URL} \
     MFE_CART_URL=${MFE_CART_URL} MFE_ORDERS_URL=${MFE_ORDERS_URL}
 COPY tsconfig.base.json ./

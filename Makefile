@@ -36,7 +36,7 @@ test:
 
 # Saga completa contra el stack levantado vía Kong (requiere `make up` y `make seed`).
 e2e:
-	set -a && . ./.env && set +a && pnpm --filter @techstore/e2e e2e
+	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt pnpm --filter @techstore/e2e e2e
 
 # 30 productos y su stock (idempotente). Los usuarios de prueba los crea Keycloak (realm importado).
 seed: .env
@@ -61,6 +61,7 @@ check-dbs:
 # Variables: RATE (pedidos/s, 4), DURATION (1m), PAYMENT_TOKEN (tok_chargeDeclined).
 load:
 	set -a; . ./.env; set +a; docker run --rm -i --network techstore-net -v $(CURDIR)/tests/load:/scripts:ro \
+	  -v $(CURDIR)/infra/certs/ca.crt:/etc/techstore/tls/ca.crt:ro -e SSL_CERT_FILE=/etc/techstore/tls/ca.crt \
 	  -e RATE=$(or $(RATE),4) -e DURATION=$(or $(DURATION),1m) -e PAYMENT_TOKEN=$(or $(PAYMENT_TOKEN),tok_chargeDeclined) \
 	  -e KEYCLOAK_TESTS_CLIENT_SECRET -e CUSTOMER_EMAIL -e CUSTOMER_PASSWORD \
 	  grafana/k6:1.4.2 run /scripts/orders.k6.js

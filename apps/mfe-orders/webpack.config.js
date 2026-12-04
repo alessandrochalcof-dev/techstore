@@ -4,7 +4,7 @@ const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { DefinePlugin, container } = require('webpack');
 const deps = require('./package.json').dependencies;
 
-const API_URL = process.env.API_URL ?? 'http://localhost:8000/api';
+const API_URL = process.env.API_URL ?? 'https://localhost:8000/api';
 const SHELL_URL = process.env.SHELL_URL ?? 'http://localhost:3000';
 const singleton = (name) => ({ singleton: true, requiredVersion: deps[name] });
 

@@ -5,7 +5,7 @@ import http from 'k6/http';
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
 
-const API = __ENV.API_URL || 'http://kong:8000/api';
+const API = __ENV.API_URL || 'https://kong:8000/api';
 const RATE = Number(__ENV.RATE || 4); // pedidos por segundo (Kong limita a GLOBAL_RATE_LIMIT_PER_MINUTE por IP)
 const DURATION = __ENV.DURATION || '1m';
 const TOKEN = __ENV.PAYMENT_TOKEN || 'tok_chargeDeclined';
@@ -34,7 +34,7 @@ export const options = {
 
 // Token real de Keycloak (cliente de pruebas `techstore-tests`, password grant) obtenido por la
 // red interna; el `iss` es el público porque el hostname de Keycloak es fijo.
-const KEYCLOAK = __ENV.KEYCLOAK_URL || 'http://keycloak:8080';
+const KEYCLOAK = __ENV.KEYCLOAK_URL || 'https://keycloak:8443';
 
 export function setup() {
   const login = http.post(`${KEYCLOAK}/realms/techstore/protocol/openid-connect/token`, {

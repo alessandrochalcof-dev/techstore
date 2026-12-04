@@ -3,7 +3,7 @@
 // Catálogo → Carrito solo por CustomEvent, checkout validado, pedido en vivo por SSE.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 import { registerInBrowser } from './keycloak.mjs';
 import { compose, waitHealthy } from './stack.mjs';
 import { productInStock } from './stock.mjs';
@@ -77,7 +77,7 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
 
   before(async () => {
     product = await productInStock({ min: 2 });
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     page = await browser.newPage();
     // Registra los CustomEvent entre MFEs para comprobar que son la vía de comunicación.
     await page.addInitScript((names) => {

@@ -8,7 +8,9 @@ services:
   # Identidad: Keycloak emite los tokens (OIDC). Kong solo expone el perfil del usuario
   # autenticado (userinfo); el login y el registro ocurren en las páginas de Keycloak.
   - name: keycloak-userinfo
-    url: http://keycloak:8080/realms/${KEYCLOAK_REALM}/protocol/openid-connect/userinfo
+    url: https://keycloak:8443/realms/${KEYCLOAK_REALM}/protocol/openid-connect/userinfo
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 15000
     routes:

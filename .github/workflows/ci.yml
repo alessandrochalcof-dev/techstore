@@ -107,6 +107,8 @@ jobs:
           load: true
           set: |
             *.cache-from=type=gha
+      # CA y certificados de desarrollo (TLS en todos los saltos; no se versionan).
+      - run: make certs
       - name: Levantar el stack
         run: docker compose --env-file .env -f infra/docker-compose.yml up -d --wait --no-build
       - run: make seed
