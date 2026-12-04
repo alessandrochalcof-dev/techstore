@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { keycloakToken } from './keycloak.mjs';
 import { productInStock } from './stock.mjs';
 
-const API = process.env.E2E_API_URL ?? 'https://localhost:8000/api';
+const API = process.env.E2E_API_URL ?? 'https://localhost/api';
 const JAEGER = process.env.E2E_JAEGER_URL ?? 'http://localhost:16686';
 const PROMETHEUS = process.env.E2E_PROMETHEUS_URL ?? 'http://localhost:9090';
 const GRAFANA =

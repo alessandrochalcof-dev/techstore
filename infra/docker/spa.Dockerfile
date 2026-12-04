@@ -21,11 +21,11 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 
 FROM deps AS build
 ARG APP
-ARG API_URL=https://localhost:8000/api
-ARG SHELL_URL=http://localhost:3000
-ARG MFE_CATALOG_URL=http://localhost:3001
-ARG MFE_CART_URL=http://localhost:3002
-ARG MFE_ORDERS_URL=http://localhost:3003
+ARG API_URL=https://localhost/api
+ARG SHELL_URL=https://localhost
+ARG MFE_CATALOG_URL=https://localhost/mfe/catalog
+ARG MFE_CART_URL=https://localhost/mfe/cart
+ARG MFE_ORDERS_URL=https://localhost/mfe/orders
 ARG KEYCLOAK_REALM_URL=https://localhost:8180/realms/techstore
 ENV KEYCLOAK_REALM_URL=${KEYCLOAK_REALM_URL} API_URL=${API_URL} SHELL_URL=${SHELL_URL} MFE_CATALOG_URL=${MFE_CATALOG_URL} \
     MFE_CART_URL=${MFE_CART_URL} MFE_ORDERS_URL=${MFE_ORDERS_URL}
@@ -38,6 +38,7 @@ RUN pnpm --filter "@techstore/${APP}" build && mv apps/${APP}/dist /out
 FROM nginx:1.27-alpine AS runtime
 COPY infra/nginx/spa.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /out /usr/share/nginx/html
-EXPOSE 80
+# Solo HTTPS (el WAF valida este certificado con la CA local); certificado montado en runtime.
+EXPOSE 8443
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
-  CMD wget -qO- http://127.0.0.1/health || exit 1
+  CMD curl -fsS --cacert /etc/techstore/tls/ca.crt https://localhost:8443/health || exit 1

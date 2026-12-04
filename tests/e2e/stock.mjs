@@ -8,8 +8,8 @@ import * as protoLoader from '@grpc/proto-loader';
 import { keycloakToken } from './keycloak.mjs';
 
 const require = createRequire(import.meta.url);
-const API = process.env.E2E_API_URL ?? 'https://localhost:8000/api';
-const GRPC = process.env.E2E_GRPC_ADDR ?? 'localhost:9080';
+const API = process.env.E2E_API_URL ?? 'https://localhost/api';
+const GRPC = process.env.E2E_GRPC_ADDR ?? 'localhost:443';
 const CA_FILE = fileURLToPath(new URL('../../infra/certs/ca.crt', import.meta.url));
 
 /** Metadatos gRPC con el token de Keycloak (Kong e Inventory lo exigen). */

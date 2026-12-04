@@ -2,8 +2,8 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const COMPOSE = ['compose', '--env-file', '.env', '-f', 'infra/docker-compose.yml'];
+export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+export const COMPOSE = ['compose', '--env-file', '.env', '-f', 'infra/docker-compose.yml'];
 
 export const compose = (...args) =>
   execFileSync('docker', [...COMPOSE, ...args], { cwd: ROOT, stdio: 'pipe' });

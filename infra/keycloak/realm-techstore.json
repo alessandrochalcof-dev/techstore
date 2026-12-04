@@ -117,6 +117,37 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "techstore-tests-expiry",
+      "name": "TechStore (pruebas: token que caduca)",
+      "description": "Igual que techstore-tests pero el access token dura 2 s: prueba e2e de token expirado con firma válida",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KEYCLOAK_TESTS_CLIENT_SECRET}",
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "access.token.signed.response.alg": "RS256",
+        "access.token.lifespan": "2"
+      },
+      "defaultClientScopes": ["profile", "roles", "email", "basic"],
+      "protocolMappers": [
+        {
+          "name": "audience techstore-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "techstore-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [

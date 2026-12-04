@@ -33,7 +33,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: postgres
-    ports: ['${POSTGRES_PORT:-5432}:5432']
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
@@ -52,9 +51,6 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
-    ports:
-      - '${RABBITMQ_TLS_PORT:-5671}:5671'
-      - '${RABBITMQ_MGMT_PORT:-15672}:15672'
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
       # management (UI en :15672) + prometheus (métricas por cola en :15692, solo red interna)
@@ -73,7 +69,6 @@ services:
   redis:
     image: redis:7-alpine
     command: ['redis-server', '--appendonly', 'yes']
-    ports: ['${REDIS_PORT:-6379}:6379']
     volumes:
       - redis_data:/data
     healthcheck:
@@ -109,7 +104,7 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?}
       # Marcadores ${...} del realm importado (usuarios de prueba y cliente de pruebas).
-      SHELL_PUBLIC_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
+      SHELL_PUBLIC_URL: ${PUBLIC_URL:-https://localhost}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
       CUSTOMER_EMAIL: ${CUSTOMER_EMAIL:?}
@@ -326,7 +321,7 @@ services:
       KEYCLOAK_INTERNAL_PORT: '8443'
       KEYCLOAK_REALM: techstore
       KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}/realms/techstore
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
       GLOBAL_RATE_LIMIT_PER_MINUTE: ${GLOBAL_RATE_LIMIT_PER_MINUTE:-300}
       # Trazas: Kong abre el span raíz de cada petición y lo propaga (W3C traceparent).
@@ -339,10 +334,6 @@ services:
       - *ca-volume
       - ./certs/kong/tls.crt:/etc/techstore/tls/server.crt:ro
       - ./certs/kong/tls.key:/etc/techstore/tls/server.key:ro
-    ports:
-      - '${KONG_PORT:-8000}:8000'
-      - '${KONG_GRPC_PORT:-9080}:9080'
-      - '127.0.0.1:${KONG_ADMIN_PORT:-8001}:8001'
     healthcheck:
       test: ['CMD', 'kong', 'health']
       interval: 10s
@@ -362,14 +353,17 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: shell
-        API_URL: ${PUBLIC_API_URL:-https://localhost:8000/api}
-        MFE_CATALOG_URL: ${PUBLIC_MFE_CATALOG_URL:-http://localhost:3001}
-        MFE_CART_URL: ${PUBLIC_MFE_CART_URL:-http://localhost:3002}
-        MFE_ORDERS_URL: ${PUBLIC_MFE_ORDERS_URL:-http://localhost:3003}
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        MFE_CATALOG_URL: ${PUBLIC_URL:-https://localhost}/mfe/catalog
+        MFE_CART_URL: ${PUBLIC_URL:-https://localhost}/mfe/cart
+        MFE_ORDERS_URL: ${PUBLIC_URL:-https://localhost}/mfe/orders
         KEYCLOAK_REALM_URL: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}/realms/techstore
-    ports: ['${SHELL_PORT:-3000}:80']
     depends_on:
       kong: { condition: service_healthy }
+    volumes:
+      - *ca-volume
+      - ./certs/shell/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/shell/tls.key:/etc/techstore/tls/server.key:ro
     networks: [techstore]
 
   # Remote independiente: si se apaga, el Shell muestra un fallback y sigue funcionando.
@@ -379,9 +373,12 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: mfe-catalog
-        API_URL: ${PUBLIC_API_URL:-https://localhost:8000/api}
-        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
-    ports: ['${MFE_CATALOG_PORT:-3001}:80']
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        SHELL_URL: ${PUBLIC_URL:-https://localhost}
+    volumes:
+      - *ca-volume
+      - ./certs/mfe-catalog/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/mfe-catalog/tls.key:/etc/techstore/tls/server.key:ro
     networks: [techstore]
 
   mfe-cart:
@@ -390,9 +387,12 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: mfe-cart
-        API_URL: ${PUBLIC_API_URL:-https://localhost:8000/api}
-        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
-    ports: ['${MFE_CART_PORT:-3002}:80']
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        SHELL_URL: ${PUBLIC_URL:-https://localhost}
+    volumes:
+      - *ca-volume
+      - ./certs/mfe-cart/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/mfe-cart/tls.key:/etc/techstore/tls/server.key:ro
     networks: [techstore]
 
   mfe-orders:
@@ -401,16 +401,64 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: mfe-orders
-        API_URL: ${PUBLIC_API_URL:-https://localhost:8000/api}
-        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
-    ports: ['${MFE_ORDERS_PORT:-3003}:80']
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        SHELL_URL: ${PUBLIC_URL:-https://localhost}
+    volumes:
+      - *ca-volume
+      - ./certs/mfe-orders/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/mfe-orders/tls.key:/etc/techstore/tls/server.key:ro
+    networks: [techstore]
+
+  # WAF (ModSecurity + OWASP CRS): ÚNICO punto de entrada público (80 → 301, 443 TLS).
+  # Sirve Shell, remotes, API (Kong) y gRPC bajo el mismo origen; ver infra/waf y docs/seguridad.md.
+  waf:
+    image: owasp/modsecurity-crs:nginx-alpine
+    environment:
+      PORT: 8080
+      SSL_PORT: 8443
+      # DetectionOnly para revisar falsos positivos; On = bloqueo (ver docs/seguridad.md).
+      MODSEC_RULE_ENGINE: ${WAF_RULE_ENGINE:-On}
+      PARANOIA: 1
+      BLOCKING_PARANOIA: 1
+      ANOMALY_INBOUND: 5
+      ANOMALY_OUTBOUND: 4
+      ALLOWED_METHODS: GET HEAD POST PUT DELETE OPTIONS
+      MODSEC_REQ_BODY_LIMIT: 1048576
+      MODSEC_AUDIT_LOG_FORMAT: JSON
+      MODSEC_AUDIT_LOG: /dev/stdout
+      KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}
+    volumes:
+      - ./waf/default.conf.template:/etc/nginx/templates/conf.d/default.conf.template:ro
+      - ./waf/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:/opt/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
+      - *ca-volume
+      - ./certs/waf/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/waf/tls.key:/etc/techstore/tls/server.key:ro
+    ports:
+      - '${WAF_HTTP_PORT:-80}:8080'
+      - '${WAF_HTTPS_PORT:-443}:8443'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'curl',
+          '-fsS',
+          '--cacert',
+          '/etc/techstore/tls/ca.crt',
+          'https://localhost:8443/health',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      kong: { condition: service_healthy }
+      shell: { condition: service_healthy }
     networks: [techstore]
 
   # --- Observabilidad -------------------------------------------------------------------
   jaeger:
     image: jaegertracing/jaeger:2.23.0
     ports:
-      - '${JAEGER_UI_PORT:-16686}:16686'
+      - '127.0.0.1:${JAEGER_UI_PORT:-16686}:16686'
     networks: [techstore]
 
   prometheus:
@@ -423,7 +471,7 @@ services:
       - *ca-volume
       - prometheus_data:/prometheus
     ports:
-      - '${PROMETHEUS_PORT:-9090}:9090'
+      - '127.0.0.1:${PROMETHEUS_PORT:-9090}:9090'
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:9090/-/healthy']
       interval: 10s
@@ -445,7 +493,7 @@ services:
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
     ports:
-      - '${GRAFANA_PORT:-3300}:3000'
+      - '127.0.0.1:${GRAFANA_PORT:-3300}:3000'
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/api/health']
       interval: 10s

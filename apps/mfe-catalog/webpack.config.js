@@ -4,8 +4,10 @@ const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { DefinePlugin, container } = require('webpack');
 const deps = require('./package.json').dependencies;
 
-const API_URL = process.env.API_URL ?? 'https://localhost:8000/api';
-const SHELL_URL = process.env.SHELL_URL ?? 'http://localhost:3000';
+const API_URL = process.env.API_URL ?? 'https://localhost/api';
+const SHELL_URL = process.env.SHELL_URL ?? 'https://localhost';
+// Se sirve detrás del WAF bajo el mismo origen que el Shell: https://localhost/mfe/catalog/
+const PUBLIC_PATH = process.env.PUBLIC_PATH ?? '/mfe/catalog/';
 const singleton = (name) => ({ singleton: true, requiredVersion: deps[name] });
 
 module.exports = (_env, argv) => ({
@@ -13,7 +15,7 @@ module.exports = (_env, argv) => ({
   devtool: argv.mode === 'production' ? false : 'eval-cheap-module-source-map',
   output: {
     path: path.resolve(__dirname, 'dist'),
-    publicPath: 'auto',
+    publicPath: PUBLIC_PATH,
     filename: '[name].[contenthash].js',
     uniqueName: 'mfeCatalog',
     clean: true,

@@ -17,7 +17,7 @@ make up                # construye y levanta todo; espera a que cada servicio es
 make seed              # 30 productos y su stock (idempotente); los usuarios vienen del realm de Keycloak
 ```
 
-Abre http://localhost:3000 e inicia sesión con un usuario de prueba, o regístrate.
+Abre https://localhost (importa `infra/certs/ca.crt` como CA de confianza) e inicia sesión con un usuario de prueba, o regístrate.
 `docker compose up` desde la raíz también funciona (incluye `infra/docker-compose.yml`).
 Para empezar de cero (borra BD, colas y Grafana): `make clean && make up && make seed`.
 
@@ -40,23 +40,21 @@ Los crea Keycloak al importar `infra/keycloak/realm-techstore.json` con `ADMIN_*
 
 ### URLs
 
-| Servicio                | URL / puerto                                                             |
-| ----------------------- | ------------------------------------------------------------------------ |
-| **Tienda (Shell)**      | http://localhost:3000                                                    |
-| Remotes Catálogo        | http://localhost:3001 (`remoteEntry.js`)                                 |
-| Remote Carrito          | http://localhost:3002 (`remoteEntry.js`)                                 |
-| Remote Pedidos          | http://localhost:3003 (`remoteEntry.js`)                                 |
-| **API Gateway (Kong)**  | https://localhost:8000/api · gRPC con TLS `localhost:9080`               |
-| Keycloak (OIDC)         | https://localhost:8180 · consola `/admin` (`KEYCLOAK_ADMIN*` del `.env`) |
-| **Grafana**             | http://localhost:3300 (`GRAFANA_ADMIN_*` del `.env`)                     |
-| **Jaeger** (trazas)     | http://localhost:16686                                                   |
-| Prometheus              | http://localhost:9090                                                    |
-| **RabbitMQ Management** | http://localhost:15672 (`RABBITMQ_*` del `.env`)                         |
-| PostgreSQL 16           | `localhost:5432`                                                         |
-| RabbitMQ (AMQPS)        | `localhost:5671` (solo TLS, valida con `infra/certs/ca.crt`)             |
-| Redis                   | `localhost:6379`                                                         |
+| Servicio                     | URL / puerto                                                               |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| **Tienda (Shell) — vía WAF** | https://localhost (http://localhost redirige)                              |
+| Remotes (mismo origen)       | https://localhost/mfe/catalog · /mfe/cart · /mfe/orders (`remoteEntry.js`) |
+| **API (WAF → Kong)**         | https://localhost/api · gRPC con TLS `localhost:443`                       |
+| Keycloak (OIDC)              | https://localhost:8180 · consola `/admin` (`KEYCLOAK_ADMIN*` del `.env`)   |
+| **Grafana** (solo loopback)  | http://127.0.0.1:3300 (`GRAFANA_ADMIN_*` del `.env`)                       |
+| **Jaeger** (solo loopback)   | http://127.0.0.1:16686                                                     |
+| Prometheus (solo loopback)   | http://127.0.0.1:9090                                                      |
 
-Los microservicios no publican puertos: solo se llega a ellos a través de Kong. Arquitectura,
+Solo el WAF (80/443) y Keycloak (8180) se publican. Kong, los microservicios, las SPAs,
+PostgreSQL, RabbitMQ y Redis viven solo en la red de Docker (para inspeccionarlos:
+`docker compose exec …`, p. ej. `rabbitmqctl list_queues` en `rabbitmq`). Las herramientas de
+observabilidad escuchan solo en `127.0.0.1`. Seguridad por capas: [docs/seguridad.md](docs/seguridad.md).
+Arquitectura,
 secuencia de «Comprar», eventos y datos: [docs/arquitectura.md](docs/arquitectura.md).
 
 ## Identidad: Keycloak (OIDC)
@@ -76,8 +74,8 @@ export CURL_CA_BUNDLE=$PWD/infra/certs/ca.crt   # curl confía en la CA local (K
 TOKEN=$(curl -s https://localhost:8180/realms/techstore/protocol/openid-connect/token \
   -d grant_type=password -d client_id=techstore-tests -d client_secret=$KEYCLOAK_TESTS_CLIENT_SECRET \
   -d username=$CUSTOMER_EMAIL -d password=$CUSTOMER_PASSWORD -d scope=openid | jq -r .access_token)
-curl https://localhost:8000/api/auth/me -H "Authorization: Bearer $TOKEN"   # 200: perfil (userinfo de Keycloak)
-curl -i https://localhost:8000/api/auth/me                                    # 401 (lo corta Kong)
+curl https://localhost/api/auth/me -H "Authorization: Bearer $TOKEN"   # 200: perfil (userinfo de Keycloak)
+curl -i https://localhost/api/auth/me                                    # 401 (lo corta Kong)
 ```
 
 - `iss` es siempre `KEYCLOAK_PUBLIC_URL/realms/techstore` (hostname fijo), tanto para el navegador
@@ -117,6 +115,7 @@ Nunca se desactiva la verificación (`rejectUnauthorized: false`, `InsecureSkipV
 | Order / Kong → Inventory (gRPC)        | Inventory solo sirve gRPC con TLS (`GRPC_TLS_CERT`/`GRPC_TLS_KEY`, obligatorios). Order usa `credentials.createSsl` con `INVENTORY_GRPC_CA` (valida CA y nombre `inventory`). Kong (`grpcs://`) valida con `grpc_ssl_verify` + `grpc_ssl_trusted_certificate` (Kong OSS no admite `tls_verify` en gRPC).                                                                                                                                        |
 | Kong → servicios (HTTPS)               | Catalog, Order, Payment y Notification solo sirven HTTPS (`TLS_CERT`/`TLS_KEY`, obligatorios). Kong usa `https://` con `tls_verify` y la CA como `ca_certificate` (valida cadena y nombre). Order/Inventory → Catalog, Prometheus (`tls_config` con `server_name`) y los healthchecks (`https://localhost`) también validan la CA. Sin mTLS (ver decisiones).                                                                                   |
 | Navegador / clientes → Kong y Keycloak | Kong solo escucha TLS (8000 REST, 9080 gRPC; certificado `kong`). Keycloak solo HTTPS (8443, publicado en 8180; su `/health` de gestión, 9000, queda en HTTP interno). `iss` = `https://localhost:8180/realms/techstore` para navegador y servicios (hostname fijo); los servicios leen la JWKS por `https://keycloak:8443`. Kong descarga la clave del realm con `openssl s_client` validando CA y nombre, y valida el upstream de `userinfo`. |
+| Navegador → WAF → Kong / SPAs          | El WAF (único punto público, 443; 80 redirige) termina el TLS del navegador y reenvía por HTTPS validando la CA y el nombre (`proxy_ssl_verify`). Kong ya no se publica. Detalle de capas, exclusiones y rotación: [docs/seguridad.md](docs/seguridad.md).                                                                                                                                                                                      |
 
 El navegador debe confiar en `infra/certs/ca.crt` (impórtala como CA de confianza en el sistema o en el
 navegador para desarrollo). Las e2e de Playwright fijan solo las claves públicas (SPKI) de los
@@ -129,11 +128,11 @@ ssl_protocol` en RabbitMQ.
 ## Catálogo vía Kong
 
 ```bash
-curl 'https://localhost:8000/api/products?page=1&pageSize=12'          # listado paginado (público)
-curl 'https://localhost:8000/api/products?q=sony&category=audio'        # búsqueda por texto + categoría
-curl https://localhost:8000/api/products/categories                     # categorías disponibles
-curl https://localhost:8000/api/products/<id>                           # detalle
-curl -X POST https://localhost:8000/api/products -H "Authorization: Bearer <token admin>" \
+curl 'https://localhost/api/products?page=1&pageSize=12'          # listado paginado (público)
+curl 'https://localhost/api/products?q=sony&category=audio'        # búsqueda por texto + categoría
+curl https://localhost/api/products/categories                     # categorías disponibles
+curl https://localhost/api/products/<id>                           # detalle
+curl -X POST https://localhost/api/products -H "Authorization: Bearer <token admin>" \
   -H 'Content-Type: application/json' \
   -d '{"sku":"ACC-001","name":"Cable USB-C","category":"accesorios","brand":"Anker","priceCents":1299}'
 ```
@@ -147,11 +146,11 @@ curl -X POST https://localhost:8000/api/products -H "Authorization: Bearer <toke
 
 ```bash
 TOKEN=<accessToken del cliente>
-curl -X POST https://localhost:8000/api/orders -H "Authorization: Bearer $TOKEN" \
+curl -X POST https://localhost/api/orders -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"items":[{"productId":"<id>","quantity":1}],
   "shippingAddress":{"fullName":"Ana","line1":"Av. 1","city":"Lima","phone":"987654321"}}'  # 201 PENDING
-curl https://localhost:8000/api/orders -H "Authorization: Bearer $TOKEN"          # solo mis pedidos
-curl https://localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
+curl https://localhost/api/orders -H "Authorization: Bearer $TOKEN"          # solo mis pedidos
+curl https://localhost/api/orders/<id> -H "Authorization: Bearer $TOKEN"
 ```
 
 1. Order valida el DTO (`shippingAddress` opcional), toma precios de Catalog (REST) y consulta `CheckStock` (gRPC; 503 si Inventory no responde). La consulta es orientativa: la reserva de Inventory decide y, sin stock, el pedido termina **CANCELLED** con el motivo.
@@ -169,7 +168,7 @@ curl https://localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
 ### Notificaciones en tiempo real (SSE)
 
 ```bash
-curl -N https://localhost:8000/api/notifications/stream -H "Authorization: Bearer $TOKEN"
+curl -N https://localhost/api/notifications/stream -H "Authorization: Bearer $TOKEN"
 ```
 
 El token va **solo en la cabecera** `Authorization` (Kong y Notification rechazan `?access_token=`,
@@ -186,14 +185,14 @@ Tras `make seed`, la _PlayStation 5 Slim_ tiene 1 unidad: dos pedidos simultáne
 ```bash
 grpcurl -cacert infra/certs/ca.crt -import-path packages/contracts/proto -proto inventory.proto \
   -d '{"items":[{"product_id":"<id>","quantity":2}]}' \
-  localhost:9080 techstore.inventory.v1.InventoryService/CheckStock
+  localhost:443 techstore.inventory.v1.InventoryService/CheckStock
 ```
 
-Kong solo publica `CheckStock` (puerto 9080, HTTP/2); `ReserveStock`/`ReleaseStock` son internos.
+El WAF reenvía a Kong solo la ruta de `CheckStock` (gRPC por TLS, HTTP/2 en 443); `ReserveStock`/`ReleaseStock` son internos.
 
 ## Frontend: microfrontends (Module Federation)
 
-Abre http://localhost:3000. El **Shell** (host) tiene el layout, la navegación, el login OIDC con
+Abre https://localhost. El **Shell** (host) tiene el layout, la navegación, el login OIDC con
 Keycloak y la sesión (Zustand, token solo en memoria). Su cliente HTTP solo habla con Kong
 (`:8000`): ante un 401 renueva el token en silencio con Keycloak (una sola renovación aunque fallen
 varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión.
@@ -238,12 +237,12 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
 
 ## Observabilidad
 
-| Herramienta        | URL                    | Qué muestra                                                                                                                                         |
-| ------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Grafana            | http://localhost:3300  | Dashboard **TechStore · Visión general** (provisionado, es la página de inicio). Usuario `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` del `.env` |
-| Jaeger             | http://localhost:16686 | Trazas distribuidas (OpenTelemetry)                                                                                                                 |
-| Prometheus         | http://localhost:9090  | Métricas en bruto y estado de los targets (`/targets`)                                                                                              |
-| RabbitMQ (gestión) | http://localhost:15672 | Colas, DLQ y mensajes. Usuario `RABBITMQ_USER` / `RABBITMQ_PASSWORD`                                                                                |
+| Herramienta        | URL                                                                       | Qué muestra                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Grafana            | http://localhost:3300                                                     | Dashboard **TechStore · Visión general** (provisionado, es la página de inicio). Usuario `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` del `.env` |
+| Jaeger             | http://localhost:16686                                                    | Trazas distribuidas (OpenTelemetry)                                                                                                                 |
+| Prometheus         | http://localhost:9090                                                     | Métricas en bruto y estado de los targets (`/targets`)                                                                                              |
+| RabbitMQ (gestión) | solo red interna (`docker compose exec rabbitmq rabbitmqctl list_queues`) | Colas, DLQ y mensajes                                                                                                                               |
 
 - **Logs**: todos en JSON por stdout (`make logs`). Cada línea lleva `correlationId` (lo genera
   Kong en `X-Correlation-ID` y viaja en los metadatos gRPC y en las cabeceras de RabbitMQ) y

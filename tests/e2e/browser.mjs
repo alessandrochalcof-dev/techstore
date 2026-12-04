@@ -1,11 +1,11 @@
-// Chromium para las e2e: confía SOLO en los certificados de Kong y Keycloak de la CA local,
+// Chromium para las e2e: confía SOLO en los certificados del WAF y de Keycloak de la CA local,
 // fijando su clave pública (SPKI) en vez de ignorar errores TLS en general.
 import { X509Certificate, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const CERTS = ['kong', 'keycloak'].map((name) =>
+const CERTS = ['waf', 'keycloak'].map((name) =>
   fileURLToPath(new URL(`../../infra/certs/${name}/tls.crt`, import.meta.url)),
 );
 

@@ -8,8 +8,8 @@ import { registerInBrowser } from './keycloak.mjs';
 import { compose, waitHealthy } from './stack.mjs';
 import { productInStock } from './stock.mjs';
 
-const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
-const ORDERS_REMOTE = process.env.E2E_MFE_ORDERS_URL ?? 'http://localhost:3003';
+const SHELL = process.env.E2E_SHELL_URL ?? 'https://localhost';
+const ORDERS_REMOTE = process.env.E2E_MFE_ORDERS_URL ?? 'https://localhost/mfe/orders';
 const EMAIL = `comprador-${Date.now()}@techstore.dev`;
 const PASSWORD = 'Compra-E2E-2026';
 const MFE_EVENTS = ['cart:item-added', 'cart:updated', 'cart:cleared', 'order:created'];
