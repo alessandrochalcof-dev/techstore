@@ -105,3 +105,29 @@ describe('gRPC Order → Inventory con TLS', () => {
     assert.deepEqual(out, { ca: true, otherCa: false, plaintext: false });
   });
 });
+
+describe('HTTPS en los servicios (Kong → servicios)', () => {
+  // Desde el contenedor de Order: con NODE_EXTRA_CA_CERTS confía en la CA; sin ella, no.
+  const probe = `
+    const urls = ['https://catalog:8080/health', 'https://notification:3000/health', 'https://payment:3000/health'];
+    const ok = (u) => fetch(u).then((r) => r.ok, () => false);
+    (async () => console.log(JSON.stringify(await Promise.all(urls.map(ok)))))();`;
+  const plain = `
+    const urls = ['http://catalog:8080/health', 'http://notification:3000/health'];
+    const ok = (u) => fetch(u).then((r) => r.ok, () => false);
+    (async () => console.log(JSON.stringify(await Promise.all(urls.map(ok)))))();`;
+  const run = (env, code) =>
+    JSON.parse(compose('exec', '-T', 'order', 'env', ...env, 'node', '-e', code).toString());
+
+  it('con la CA de TechStore responden por HTTPS', () => {
+    assert.deepEqual(run([], probe), [true, true, true]);
+  });
+
+  it('sin la CA el certificado no se acepta', () => {
+    assert.deepEqual(run(['-u', 'NODE_EXTRA_CA_CERTS'], probe), [false, false, false]);
+  });
+
+  it('en claro (HTTP) no responden', () => {
+    assert.deepEqual(run([], plain), [false, false]);
+  });
+});

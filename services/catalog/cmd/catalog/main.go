@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -102,9 +103,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Addr:              ":" + cfg.Port,
 		Handler:           app.NewRouter(cfg, db, rdb, authz, log),
 		ReadHeaderTimeout: 5 * time.Second,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
+	go func() { errc <- srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey) }()
 	log.Info("catalog escuchando", "port", cfg.Port)
 
 	select {
@@ -148,8 +150,9 @@ func healthcheck() int {
 	if port == "" {
 		port = "8080"
 	}
+	// HTTPS a localhost (SAN del certificado), validado con la CA de SSL_CERT_FILE.
 	client := http.Client{Timeout: 3 * time.Second}
-	res, err := client.Get("http://127.0.0.1:" + port + "/health")
+	res, err := client.Get("https://localhost:" + port + "/health")
 	if err != nil || res.StatusCode != http.StatusOK {
 		return 1
 	}

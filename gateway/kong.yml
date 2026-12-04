@@ -27,7 +27,9 @@ services:
               uri_param_names: []
 
   - name: catalog-service
-    url: http://catalog:8080
+    url: https://catalog:8080
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 15000
     routes:
@@ -50,7 +52,9 @@ services:
               uri_param_names: []
 
   - name: order-service
-    url: http://order:3000
+    url: https://order:3000
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 15000
     routes:
@@ -67,7 +71,9 @@ services:
 
   # SSE: sin buffering de respuesta y con timeouts largos para que Kong no corte el stream.
   - name: notification-service
-    url: http://notification:3000
+    url: https://notification:3000
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 3600000
     write_timeout: 3600000
@@ -107,6 +113,12 @@ services:
 
 # El plugin jwt busca el consumer por el claim `iss` y verifica la firma RS256 con la clave
 # pública del realm, que el entrypoint descarga de Keycloak al arrancar (Kong OSS no lee JWKS).
+# CA de desarrollo (infra/certs/ca.crt, la inyecta el entrypoint): Kong valida con ella el
+# certificado HTTPS de cada servicio (tls_verify) además del nombre del host.
+ca_certificates:
+  - id: 8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b
+    cert: "${TECHSTORE_CA_PEM}"
+
 consumers:
   - username: keycloak-techstore
     jwt_secrets:

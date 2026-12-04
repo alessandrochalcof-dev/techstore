@@ -12,7 +12,10 @@ import (
 )
 
 type Config struct {
-	Port        string
+	Port string
+	// Certificado y llave del servidor HTTPS (obligatorios: catalog solo sirve HTTPS).
+	TLSCert     string
+	TLSKey      string
 	DatabaseURL string
 	RedisAddr   string
 	RedisPass   string
@@ -25,9 +28,14 @@ type Config struct {
 func Load() (Config, error) {
 	c := Config{
 		Port:      getenv("PORT", "8080"),
+		TLSCert:   os.Getenv("TLS_CERT"),
+		TLSKey:    os.Getenv("TLS_KEY"),
 		RedisAddr: getenv("REDIS_ADDR", "localhost:6379"),
 		RedisPass: os.Getenv("REDIS_PASSWORD"),
 		LogLevel:  getenv("LOG_LEVEL", "info"),
+	}
+	if c.TLSCert == "" || c.TLSKey == "" {
+		return c, fmt.Errorf("faltan TLS_CERT y TLS_KEY (catalog solo sirve HTTPS)")
 	}
 	ttl, err := strconv.Atoi(getenv("CACHE_TTL_SECONDS", "300"))
 	if err != nil || ttl <= 0 {

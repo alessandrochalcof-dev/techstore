@@ -30,6 +30,11 @@ KEYCLOAK_PUBLIC_KEY_PEM="$(perl -MHTTP::Tiny -MJSON::PP -e '
   die "no se pudo obtener la clave pública de $url\n";
 ')"
 export KEYCLOAK_PUBLIC_KEY_PEM
+
+# CA local (make certs) con la que Kong valida el certificado HTTPS de cada servicio; con "\n"
+# escapados para la cadena YAML.
+TECHSTORE_CA_PEM="$(perl -0pe 's/\s+\z//; s/\n/\\n/g' /etc/techstore/tls/ca.crt)"
+export TECHSTORE_CA_PEM
 echo '{"level":"info","message":"clave pública RS256 del realm cargada desde Keycloak"}'
 
 perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : die "Variable no definida: $1\n"/ge' \

@@ -44,6 +44,7 @@ WORKDIR /app
 COPY --from=build --chown=node:node /out ./
 USER node
 EXPOSE 3000
+# HTTPS a localhost (SAN del certificado), validado con la CA de NODE_EXTRA_CA_CERTS.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
-  CMD wget -qO- http://127.0.0.1:3000/health || exit 1
+  CMD ["node", "-e", "fetch('https://localhost:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "dist/main.js"]

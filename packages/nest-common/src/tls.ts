@@ -25,3 +25,11 @@ export function postgresSslFromEnv(env: NodeJS.ProcessEnv): false | PostgresSsl 
   if (!caPath) throw new Error('Falta la variable de entorno DB_SSLROOTCERT (CA de PostgreSQL)');
   return { ca: readFileSync(caPath, 'utf8'), rejectUnauthorized: true };
 }
+
+/** Certificado y llave del servidor HTTPS (TLS_CERT, TLS_KEY: rutas PEM), obligatorios. */
+export function httpsOptionsFromEnv(env: NodeJS.ProcessEnv): { cert: string; key: string } {
+  const cert = env.TLS_CERT;
+  const key = env.TLS_KEY;
+  if (!cert || !key) throw new Error('Faltan TLS_CERT y TLS_KEY: el servicio solo sirve HTTPS');
+  return { cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8') };
+}
