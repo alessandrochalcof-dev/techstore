@@ -1,9 +1,21 @@
 import { KeycloakAuthOptions, keycloakAuthOptionsFromEnv } from '@techstore/auth-nest';
-import { MessagingOptions, messagingOptionsFromEnv } from '@techstore/nest-common';
+import {
+  MessagingOptions,
+  messagingOptionsFromEnv,
+  PostgresSsl,
+  postgresSslFromEnv,
+} from '@techstore/nest-common';
 
 export interface AppConfig {
   port: number;
-  db: { host: string; port: number; user: string; password: string; name: string };
+  db: {
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    name: string;
+    ssl?: false | PostgresSsl;
+  };
   auth: KeycloakAuthOptions;
   messaging: MessagingOptions;
   inventoryGrpcUrl: string;
@@ -25,6 +37,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       user: required(env, 'DB_USER'),
       password: required(env, 'DB_PASSWORD'),
       name: required(env, 'DB_NAME'),
+      ssl: postgresSslFromEnv(env),
     },
     auth: keycloakAuthOptionsFromEnv(env),
     messaging: messagingOptionsFromEnv(env, true),

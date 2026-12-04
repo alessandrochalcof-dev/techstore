@@ -8,6 +8,18 @@ x-keycloak-auth: &keycloak-auth
   KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
   KEYCLOAK_AUDIENCE: techstore-api
 
+# CA local de desarrollo (make certs) montada en cada contenedor que habla TLS con otro.
+x-ca-volume: &ca-volume ./certs/ca.crt:/etc/techstore/tls/ca.crt:ro
+
+# Clientes de PostgreSQL: TLS obligatorio validando CA y nombre del host.
+x-postgres-tls: &postgres-tls
+  DB_SSLMODE: verify-full
+  DB_SSLROOTCERT: /etc/techstore/tls/ca.crt
+
+# Node confía en la CA local además de las raíces del sistema.
+x-node-ca: &node-ca
+  NODE_EXTRA_CA_CERTS: /etc/techstore/tls/ca.crt
+
 x-otel: &otel
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
   OTEL_METRICS_EXPORTER: none
@@ -16,6 +28,7 @@ x-otel: &otel
 services:
   postgres:
     image: postgres:16-alpine
+    entrypoint: ['/usr/local/bin/entrypoint-tls.sh']
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
@@ -24,6 +37,9 @@ services:
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
+      - ./postgres/entrypoint-tls.sh:/usr/local/bin/entrypoint-tls.sh:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./certs/postgres:/certs:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d postgres']
       interval: 5s
@@ -71,7 +87,7 @@ services:
     command: ['start', '--import-realm']
     environment:
       KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db?sslmode=verify-full&sslrootcert=/etc/techstore/tls/ca.crt
       KC_DB_USERNAME: ${POSTGRES_USER:?}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
@@ -91,6 +107,7 @@ services:
       KEYCLOAK_TESTS_CLIENT_SECRET: ${KEYCLOAK_TESTS_CLIENT_SECRET:?}
     volumes:
       - ./keycloak/realm-techstore.json:/opt/keycloak/data/import/realm-techstore.json:ro
+      - *ca-volume
     ports:
       - '${KEYCLOAK_PORT:-8180}:8080'
     healthcheck:
@@ -113,7 +130,7 @@ services:
       context: ..
       dockerfile: services/catalog/Dockerfile
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *postgres-tls]
       PORT: 8080
       DB_HOST: postgres
       DB_PORT: 5432
@@ -123,6 +140,7 @@ services:
       REDIS_ADDR: redis:6379
       CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-300}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes: [*ca-volume]
     depends_on:
       keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -135,7 +153,7 @@ services:
       dockerfile: services/inventory/Dockerfile
     restart: unless-stopped
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *postgres-tls]
       GRPC_PORT: 50051
       HTTP_PORT: 8081
       DB_HOST: postgres
@@ -148,6 +166,7 @@ services:
       RETRY_DELAYS: ${INVENTORY_RETRY_DELAYS:-1s,5s,25s}
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes: [*ca-volume]
     depends_on:
       keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -161,7 +180,7 @@ services:
       args: { SERVICE: order }
     restart: unless-stopped
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *postgres-tls, *node-ca]
       PORT: 3000
       DB_HOST: postgres
       DB_PORT: 5432
@@ -175,6 +194,7 @@ services:
       INVENTORY_GRPC_URL: inventory:50051
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes: [*ca-volume]
     depends_on:
       keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -189,7 +209,7 @@ services:
       args: { SERVICE: payment }
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *postgres-tls, *node-ca]
       PORT: 3000
       DB_HOST: postgres
       DB_PORT: 5432
@@ -202,6 +222,7 @@ services:
       OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
       PAYMENT_MAX_AMOUNT_CENTS: ${PAYMENT_MAX_AMOUNT_CENTS:-500000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes: [*ca-volume]
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -214,7 +235,7 @@ services:
       args: { SERVICE: notification }
     restart: unless-stopped
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *node-ca]
       PORT: 3000
       AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
@@ -222,6 +243,7 @@ services:
       REDIS_URL: redis://redis:6379
       SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-15000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes: [*ca-volume]
     depends_on:
       keycloak: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }

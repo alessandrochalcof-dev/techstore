@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -40,7 +41,9 @@ func Load() (Config, error) {
 		if host == "" || user == "" || pass == "" || name == "" {
 			return c, fmt.Errorf("faltan DATABASE_URL o DB_HOST/DB_USER/DB_PASSWORD/DB_NAME")
 		}
-		c.DatabaseURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, pass, host, getenv("DB_PORT", "5432"), name)
+		if c.DatabaseURL, err = postgresURL(user, pass, host, getenv("DB_PORT", "5432"), name); err != nil {
+			return c, err
+		}
 	}
 	if c.Auth, err = authgo.ConfigFromEnv(); err != nil {
 		return c, err
@@ -53,4 +56,24 @@ func getenv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// postgresURL arma la URL de pgx con TLS: DB_SSLMODE (verify-full por defecto; disable solo
+// en pruebas) y DB_SSLROOTCERT, la CA con la que se valida el certificado y el nombre del host.
+func postgresURL(user, pass, host, port, name string) (string, error) {
+	mode := getenv("DB_SSLMODE", "verify-full")
+	q := url.Values{"sslmode": {mode}}
+	switch mode {
+	case "disable":
+	case "verify-full":
+		ca := os.Getenv("DB_SSLROOTCERT")
+		if ca == "" {
+			return "", fmt.Errorf("falta DB_SSLROOTCERT (CA de PostgreSQL) con DB_SSLMODE=verify-full")
+		}
+		q.Set("sslrootcert", ca)
+	default:
+		return "", fmt.Errorf("DB_SSLMODE inválido: %q (usa verify-full o disable)", mode)
+	}
+	u := url.URL{Scheme: "postgres", User: url.UserPassword(user, pass), Host: host + ":" + port, Path: "/" + name, RawQuery: q.Encode()}
+	return u.String(), nil
 }

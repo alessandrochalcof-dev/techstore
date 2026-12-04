@@ -102,6 +102,20 @@ curl -i localhost:8000/api/auth/me                                    # 401 (lo 
   (`/auth/silent-callback`, iframe con la sesión de Keycloak) y al recargar la página se recupera
   con un `signinSilent`. Los remotes lo leen del store de sesión (`@techstore/session`).
 
+## TLS interno (CA de desarrollo)
+
+`make certs` crea una CA local (`infra/certs/ca.crt`) y un certificado por componente (SAN: nombre
+del servicio y `localhost`). Las llaves privadas no se versionan. Cada contenedor que abre una
+conexión TLS monta solo `ca.crt` en `/etc/techstore/tls/ca.crt` (Node: `NODE_EXTRA_CA_CERTS`).
+Nunca se desactiva la verificación (`rejectUnauthorized: false`, `InsecureSkipVerify`).
+
+| Salto                             | Cómo                                                                                                                                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Servicios / Keycloak → PostgreSQL | `ssl=on` (TLS ≥ 1.2); `pg_hba.conf` rechaza toda conexión TCP sin TLS (`hostnossl … reject`). Clientes con `sslmode=verify-full` (`DB_SSLMODE`, `DB_SSLROOTCERT`; JDBC de Keycloak igual). |
+
+Comprobación: `pnpm --filter @techstore/e2e e2e:tls` (con la CA conecta; sin TLS o con otra CA,
+falla) y `SELECT ssl, version FROM pg_stat_ssl` dentro de Postgres.
+
 ## Catálogo vía Kong
 
 ```bash

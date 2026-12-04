@@ -13,6 +13,7 @@ export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
     username: db.user,
     password: db.password,
     database: db.name,
+    ssl: db.ssl ?? false,
     entities: [Payment, OutboxEvent, ProcessedEvent],
     migrations: [CreatePayments1733443200000, AddOutboxTraceContext1764892800000],
     migrationsRun: true,
