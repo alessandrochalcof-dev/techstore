@@ -4,3 +4,8 @@ coverage
 .turbo
 .env
 *.log
+
+# Certificados y llaves de desarrollo (infra/certs/generate.sh)
+*.key
+*.pem
+*.p12

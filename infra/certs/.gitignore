@@ -1,0 +1,5 @@
+# Todo lo generado (CA, llaves y certificados) queda fuera del repositorio.
+*
+!.gitignore
+!generate.sh
+!README.md

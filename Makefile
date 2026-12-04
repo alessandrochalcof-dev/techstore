@@ -1,11 +1,18 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: up down clean test e2e seed logs ps check-dbs proto load
+.PHONY: certs up down clean test e2e seed logs ps check-dbs proto load
 
 .env:
 	cp .env.example .env
 
-up: .env
+# CA local y un certificado por componente (idempotente; solo crea lo que falte o caduque).
+certs:
+	infra/certs/generate.sh
+
+infra/certs/ca.crt:
+	infra/certs/generate.sh
+
+up: .env infra/certs/ca.crt
 	$(COMPOSE) up -d --build --wait
 
 down:
