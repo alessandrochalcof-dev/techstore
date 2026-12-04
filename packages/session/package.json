@@ -1,0 +1,19 @@
+{
+  "name": "@techstore/session",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sesión del Shell (Zustand), cliente HTTP hacia Kong con refresh y contrato de eventos del navegador entre MFEs. El Shell lo comparte como singleton.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src test",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}

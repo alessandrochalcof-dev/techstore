@@ -6,6 +6,8 @@ const deps = require('./package.json').dependencies;
 
 const API_URL = process.env.API_URL ?? 'http://localhost:8000/api';
 const MFE_CATALOG_URL = process.env.MFE_CATALOG_URL ?? 'http://localhost:3001';
+const MFE_CART_URL = process.env.MFE_CART_URL ?? 'http://localhost:3002';
+const MFE_ORDERS_URL = process.env.MFE_ORDERS_URL ?? 'http://localhost:3003';
 const singleton = (name) => ({ singleton: true, requiredVersion: deps[name] });
 
 module.exports = (_env, argv) => ({
@@ -13,7 +15,8 @@ module.exports = (_env, argv) => ({
   devtool: argv.mode === 'production' ? false : 'eval-cheap-module-source-map',
   output: {
     path: path.resolve(__dirname, 'dist'),
-    publicPath: 'auto',
+    // Host: rutas absolutas para que los enlaces profundos (/cart/checkout) carguen los bundles.
+    publicPath: '/',
     filename: '[name].[contenthash].js',
     clean: true,
   },
@@ -33,7 +36,11 @@ module.exports = (_env, argv) => ({
     new container.ModuleFederationPlugin({
       name: 'shell',
       filename: 'remoteEntry.js',
-      remotes: { mfeCatalog: `mfeCatalog@${MFE_CATALOG_URL}/remoteEntry.js` },
+      remotes: {
+        mfeCatalog: `mfeCatalog@${MFE_CATALOG_URL}/remoteEntry.js`,
+        mfeCart: `mfeCart@${MFE_CART_URL}/remoteEntry.js`,
+        mfeOrders: `mfeOrders@${MFE_ORDERS_URL}/remoteEntry.js`,
+      },
       // El Shell también es remote: expone la librería de UI para que otros MFEs la consuman.
       exposes: { './ui': '@techstore/ui' },
       shared: {
@@ -41,6 +48,8 @@ module.exports = (_env, argv) => ({
         'react-dom': singleton('react-dom'),
         'react-router-dom': singleton('react-router-dom'),
         '@tanstack/react-query': singleton('@tanstack/react-query'),
+        // Sesión, cliente HTTP y eventos: una sola instancia, la que provee el Shell.
+        '@techstore/session': { singleton: true, requiredVersion: false },
       },
     }),
     new DefinePlugin({ __API_URL__: JSON.stringify(API_URL) }),

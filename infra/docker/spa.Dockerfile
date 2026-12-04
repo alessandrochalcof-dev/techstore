@@ -12,6 +12,7 @@ FROM base AS deps
 ARG APP
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY packages/ui/package.json packages/ui/
+COPY packages/session/package.json packages/session/
 COPY apps/${APP}/package.json apps/${APP}/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     --mount=type=secret,id=extra_ca,required=false \
@@ -23,9 +24,13 @@ ARG APP
 ARG API_URL=http://localhost:8000/api
 ARG SHELL_URL=http://localhost:3000
 ARG MFE_CATALOG_URL=http://localhost:3001
-ENV API_URL=${API_URL} SHELL_URL=${SHELL_URL} MFE_CATALOG_URL=${MFE_CATALOG_URL}
+ARG MFE_CART_URL=http://localhost:3002
+ARG MFE_ORDERS_URL=http://localhost:3003
+ENV API_URL=${API_URL} SHELL_URL=${SHELL_URL} MFE_CATALOG_URL=${MFE_CATALOG_URL} \
+    MFE_CART_URL=${MFE_CART_URL} MFE_ORDERS_URL=${MFE_ORDERS_URL}
 COPY tsconfig.base.json ./
 COPY packages/ui packages/ui
+COPY packages/session packages/session
 COPY apps/${APP} apps/${APP}
 RUN pnpm --filter "@techstore/${APP}" build && mv apps/${APP}/dist /out
 

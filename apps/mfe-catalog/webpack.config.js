@@ -41,6 +41,8 @@ module.exports = (_env, argv) => ({
         'react-dom': singleton('react-dom'),
         'react-router-dom': singleton('react-router-dom'),
         '@tanstack/react-query': singleton('@tanstack/react-query'),
+        // Lo provee siempre el Shell (import: false): el remote no trae su propia copia.
+        '@techstore/session': { singleton: true, import: false, requiredVersion: false },
       },
     }),
     new DefinePlugin({ __API_URL__: JSON.stringify(API_URL) }),

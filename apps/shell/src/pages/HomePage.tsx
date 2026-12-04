@@ -1,6 +1,6 @@
 import { Button, Card } from '@techstore/ui';
 import { Link } from 'react-router-dom';
-import { useSession } from '../store/session';
+import { useSession } from '@techstore/session';
 
 export function HomePage() {
   const user = useSession((s) => s.user);

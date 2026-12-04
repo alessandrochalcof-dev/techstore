@@ -27,6 +27,8 @@ make check-dbs         # lista las 5 bases: auth_db, catalog_db, inventory_db, o
 | Redis               | `localhost:6379`                            |
 | Shell (frontend)    | http://localhost:3000                       |
 | Remote Catálogo     | http://localhost:3001 (`remoteEntry.js`)    |
+| Remote Carrito      | http://localhost:3002 (`remoteEntry.js`)    |
+| Remote Pedidos      | http://localhost:3003 (`remoteEntry.js`)    |
 
 ## Auth vía API Gateway (Kong, puerto 8000)
 
@@ -67,12 +69,13 @@ curl -X POST localhost:8000/api/products -H "Authorization: Bearer <token admin>
 ```bash
 TOKEN=<accessToken del cliente>
 curl -X POST localhost:8000/api/orders -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"items":[{"productId":"<id>","quantity":1}]}'   # 201 PENDING
+  -H 'Content-Type: application/json' -d '{"items":[{"productId":"<id>","quantity":1}],
+  "shippingAddress":{"fullName":"Ana","line1":"Av. 1","city":"Lima","phone":"987654321"}}'  # 201 PENDING
 curl localhost:8000/api/orders -H "Authorization: Bearer $TOKEN"          # solo mis pedidos
 curl localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
 ```
 
-1. Order valida el DTO, toma precios de Catalog (REST) y consulta `CheckStock` (gRPC). Sin stock → **409**.
+1. Order valida el DTO (`shippingAddress` opcional), toma precios de Catalog (REST) y consulta `CheckStock` (gRPC; 503 si Inventory no responde). La consulta es orientativa: la reserva de Inventory decide y, sin stock, el pedido termina **CANCELLED** con el motivo.
 2. Guarda el pedido `PENDING` y `order.created` en la tabla `outbox` en la misma transacción; el relay lo publica en `techstore.events`.
 3. Inventory consume `order.created`, reserva y publica `stock.reserved` o `stock.failed`.
 4. Payment cobra (simulado) al recibir `stock.reserved` y publica `payment.approved` o `payment.failed`.
@@ -124,7 +127,32 @@ varias peticiones a la vez), reintenta una vez y, si el refresh falla, cierra la
   `docker compose --env-file .env -f infra/docker-compose.yml stop mfe-catalog`.
 - Cada app se construye con `infra/docker/spa.Dockerfile` (webpack + nginx, `/health`). Las URLs
   públicas (`PUBLIC_API_URL`, `PUBLIC_SHELL_URL`, `PUBLIC_MFE_CATALOG_URL`) se fijan en build.
-- Desarrollo sin Docker: `pnpm --filter @techstore/shell dev` y `pnpm --filter @techstore/mfe-catalog dev`.
+- Desarrollo sin Docker: `pnpm --filter @techstore/shell dev` y `pnpm --filter @techstore/mfe-<app> dev`
+  (los remotes necesitan el Shell en marcha: de él toman la UI y la sesión).
+
+### Carrito, checkout y pedidos
+
+- `apps/mfe-cart` (remote, `/cart`): carrito persistido en `localStorage` (`techstore.cart.v1`,
+  máx. 20 uds. por producto) y checkout con formulario validado (nombre, dirección, ciudad,
+  teléfono, método de pago simulado y condiciones) que llama a `POST /api/orders`. Expone `./App` y
+  `./runtime`, la parte sin UI que el Shell arranca al cargar para escuchar `cart:item-added`.
+- `apps/mfe-orders` (remote, `/orders`): lista y detalle con su estado. Se conecta al SSE de
+  Notification (vía Kong) y aplica cada `order-status` a la caché de TanStack Query: el pedido pasa
+  de PENDING a CONFIRMED o CANCELLED (con su motivo) sin recargar. Si el stream se cae (p. ej.
+  token caducado), renueva la sesión y reconecta con backoff.
+- **Comunicación entre MFEs**: solo `CustomEvent` sobre `window` y el store de sesión del Shell.
+  Ningún remote importa a otro. El contrato está en `packages/session` (`BrowserEvents`):
+
+  | Evento            | Quién lo emite → quién escucha                       | `detail`                                          |
+  | ----------------- | ---------------------------------------------------- | ------------------------------------------------- |
+  | `cart:item-added` | Catálogo → Carrito                                   | `productId, name, priceCents, imageUrl, quantity` |
+  | `cart:updated`    | Carrito → Shell (contador) y Catálogo (confirmación) | `count, totalCents`                               |
+  | `cart:cleared`    | Carrito → Shell                                      | `reason: 'checkout' \| 'user'`                    |
+  | `order:created`   | Carrito → Shell (aviso) y Pedidos (refresca)         | `orderId, totalCents`                             |
+
+- `packages/session` (sesión Zustand, cliente HTTP con refresh y eventos) lo **provee el Shell**
+  como singleton; los remotes lo declaran con `import: false`, así que nunca crean su propia copia.
+- Si `mfe-cart` no responde, el Shell arranca igual (sin contador) y el catálogo avisa al añadir.
 
 ## Comandos
 
@@ -133,13 +161,13 @@ varias peticiones a la vez), reintenta una vez y, si el refresh falla, cierra la
 | `make up`   | Levanta la infraestructura en segundo plano                                      |
 | `make down` | Detiene los contenedores (conserva volúmenes)                                    |
 | `make test` | Unitarias + integración (Testcontainers) + e2e; requiere `make up` y `make seed` |
-| `make e2e`  | Saga completa vía Kong y frontend con Playwright (Chromium)                      |
+| `make e2e`  | Saga vía Kong y frontend con Playwright: compra en vivo y caída de remotes       |
 | `make seed` | Crea el usuario admin                                                            |
 | `make logs` | Sigue los logs de todos los contenedores                                         |
 
 La prueba del frontend usa Playwright: la primera vez instala el navegador con
 `pnpm --filter @techstore/e2e exec playwright install chromium`. Apaga y vuelve a encender
-`mfe-catalog` para comprobar el fallback.
+`mfe-catalog` y `mfe-cart` para comprobar los fallbacks.
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
 Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml down -v` y `make up`.
@@ -150,7 +178,7 @@ Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml dow
 apps/       shell, mfe-catalog, mfe-cart, mfe-orders
 services/   auth, catalog, inventory, order, payment, notification
 gateway/    Kong DB-less
-packages/   contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui
+packages/   contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui, session
 tests/e2e/  saga completa (vía Kong) y frontend (Playwright) contra el stack
 infra/      docker-compose, init de Postgres, Dockerfiles comunes (NestJS y SPA) y nginx
 docs/       decisiones y documentación

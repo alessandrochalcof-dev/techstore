@@ -162,6 +162,33 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
       .set('Authorization', `Bearer ${tokenFor(userA)}`)
       .send({ items: [{ productId: 'no-uuid', quantity: 0 }] })
       .expect(400);
+    await http()
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${tokenFor(userA)}`)
+      .send({
+        items: [{ productId: laptop.id, quantity: 1 }],
+        shippingAddress: { fullName: '', line1: 'x', city: 'Lima', phone: 'abc' },
+      })
+      .expect(400);
+  });
+
+  it('guarda la dirección de envío y la devuelve en el detalle', async () => {
+    const shippingAddress = {
+      fullName: 'Ana Pérez',
+      line1: 'Av. Túpac Amaru 210',
+      city: 'Lima',
+      phone: '+51 987654321',
+    };
+    const res = await http()
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${tokenFor(userA)}`)
+      .send({ items: [{ productId: laptop.id, quantity: 1 }], shippingAddress })
+      .expect(201);
+    const got = await http()
+      .get(`/api/orders/${res.body.id}`)
+      .set('Authorization', `Bearer ${tokenFor(userA)}`)
+      .expect(200);
+    expect(got.body.shippingAddress).toEqual(shippingAddress);
   });
 
   it('con stock: 201 PENDING y el outbox publica order.created; stock.failed lo cancela (idempotente)', async () => {
@@ -290,15 +317,20 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
     );
   });
 
-  it('sin stock suficiente: 409 y no se publica nada', async () => {
-    const before = received.length;
-    await http()
+  it('sin stock suficiente según CheckStock: 201 PENDING y order.created (decide la reserva)', async () => {
+    const res = await http()
       .post('/api/orders')
       .set('Authorization', `Bearer ${tokenFor(userA)}`)
       .send({ items: [{ productId: laptop.id, quantity: 6 }] })
-      .expect(409);
-    await new Promise((r) => setTimeout(r, 500));
-    expect(received.length).toBe(before);
+      .expect(201);
+    expect(res.body.status).toBe('PENDING');
+    await waitFor(
+      () =>
+        received.find(
+          (e) => e.routingKey === 'order.created' && e.body.payload.orderId === res.body.id,
+        ),
+      'order.created',
+    );
   });
 
   it('producto inexistente: 422', async () => {

@@ -209,7 +209,7 @@ services:
       KONG_DNS_VALID_TTL: '5'
       JWT_SECRET: ${JWT_SECRET:?}
       JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
       GLOBAL_RATE_LIMIT_PER_MINUTE: ${GLOBAL_RATE_LIMIT_PER_MINUTE:-300}
     volumes:
@@ -239,6 +239,8 @@ services:
         APP: shell
         API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
         MFE_CATALOG_URL: ${PUBLIC_MFE_CATALOG_URL:-http://localhost:3001}
+        MFE_CART_URL: ${PUBLIC_MFE_CART_URL:-http://localhost:3002}
+        MFE_ORDERS_URL: ${PUBLIC_MFE_ORDERS_URL:-http://localhost:3003}
     ports: ['${SHELL_PORT:-3000}:80']
     depends_on:
       kong: { condition: service_healthy }
@@ -254,6 +256,28 @@ services:
         API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
         SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
     ports: ['${MFE_CATALOG_PORT:-3001}:80']
+    networks: [techstore]
+
+  mfe-cart:
+    build:
+      context: ..
+      dockerfile: infra/docker/spa.Dockerfile
+      args:
+        APP: mfe-cart
+        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
+        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
+    ports: ['${MFE_CART_PORT:-3002}:80']
+    networks: [techstore]
+
+  mfe-orders:
+    build:
+      context: ..
+      dockerfile: infra/docker/spa.Dockerfile
+      args:
+        APP: mfe-orders
+        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
+        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
+    ports: ['${MFE_ORDERS_PORT:-3003}:80']
     networks: [techstore]
 
 volumes:

@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 
 const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
 const REMOTE = process.env.E2E_MFE_CATALOG_URL ?? 'http://localhost:3001';
+const CART = process.env.E2E_MFE_CART_URL ?? 'http://localhost:3002';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const COMPOSE = ['compose', '--env-file', '.env', '-f', 'infra/docker-compose.yml'];
 
@@ -80,7 +81,7 @@ describe('Frontend: Shell + mfe-catalog', () => {
       .getByTestId('results-count')
       .filter({ hasText: /^1 producto$/ })
       .waitFor();
-    await page.getByTestId('product-card').click();
+    await page.getByTestId('product-link').click();
     await page.waitForURL(/\/catalog\/[0-9a-f-]{36}$/);
     assert.match(await page.getByTestId('product-name').textContent(), /X1 Carbon/i);
 
@@ -91,6 +92,22 @@ describe('Frontend: Shell + mfe-catalog', () => {
   it('la cuenta se lee de /auth/me con el JWT de la sesión', async () => {
     await page.getByTestId('nav-user').click();
     assert.equal(await page.getByTestId('account-email').textContent(), email);
+  });
+
+  it('si mfe-cart se apaga, el catálogo sigue y avisa de que el carrito no está disponible', async () => {
+    compose('stop', 'mfe-cart');
+    try {
+      await waitHealthy(CART, false);
+      const fresh = await browser.newPage();
+      await fresh.goto(`${SHELL}/catalog`);
+      await fresh.getByTestId('add-to-cart').first().click();
+      await fresh.getByText('El carrito no está disponible ahora mismo.').waitFor();
+      assert.equal(await fresh.getByTestId('cart-count').count(), 0);
+      await fresh.close();
+    } finally {
+      compose('start', 'mfe-cart');
+      await waitHealthy(CART, true);
+    }
   });
 
   it('si mfe-catalog se apaga, el Shell sigue funcionando y muestra el fallback', async () => {

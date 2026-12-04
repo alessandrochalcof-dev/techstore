@@ -10,6 +10,13 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
+export interface ShippingAddress {
+  fullName: string;
+  line1: string;
+  city: string;
+  phone: string;
+}
+
 export enum OrderStatus {
   Pending = 'PENDING',
   Confirmed = 'CONFIRMED',
@@ -37,6 +44,9 @@ export class Order {
 
   @Column({ name: 'cancel_reason', type: 'varchar', length: 500, nullable: true })
   cancelReason: string | null;
+
+  @Column({ name: 'shipping_address', type: 'jsonb', nullable: true })
+  shippingAddress: ShippingAddress | null;
 
   @OneToMany(() => OrderItem, (item) => item.order, { cascade: ['insert'] })
   items: OrderItem[];

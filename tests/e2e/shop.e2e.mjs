@@ -1,0 +1,151 @@
+// E2E de compra en el navegador (Playwright + node:test) contra el stack levantado:
+// Catálogo → Carrito solo por CustomEvent, checkout validado, pedido en vivo por SSE.
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { chromium } from 'playwright';
+
+const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
+const EMAIL = process.env.CUSTOMER_EMAIL ?? 'cliente@techstore.dev';
+const PASSWORD = process.env.CUSTOMER_PASSWORD ?? 'change_me_cliente';
+const MFE_EVENTS = ['cart:item-added', 'cart:updated', 'cart:cleared', 'order:created'];
+
+describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => {
+  let browser;
+  let page;
+
+  /** Estados por los que pasa el badge del pedido sin recargar la página. */
+  async function watchStatus() {
+    await page.evaluate(() => {
+      window.__noReload = true;
+      window.__statuses = [];
+      const record = () => {
+        const s = document.querySelector('[data-testid="order-status"]')?.dataset.status;
+        if (s && window.__statuses.at(-1) !== s) window.__statuses.push(s);
+      };
+      record();
+      new MutationObserver(record).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
+    });
+  }
+
+  async function finalStatus() {
+    await page.waitForFunction(
+      () => ['CONFIRMED', 'CANCELLED'].includes(window.__statuses?.at(-1)),
+      null,
+      { timeout: 30000 },
+    );
+    return page.evaluate(() => ({ statuses: window.__statuses, noReload: window.__noReload }));
+  }
+
+  async function addFromSearch(query) {
+    await page.getByRole('link', { name: 'Catálogo' }).click();
+    await page.getByLabel('Buscar').fill(query);
+    await page
+      .getByTestId('results-count')
+      .filter({ hasText: /^1 producto$/ })
+      .waitFor();
+  }
+
+  async function checkout(paymentLabel = /Visa de prueba/) {
+    await page.getByRole('link', { name: /^Carrito/ }).click();
+    await page.getByRole('button', { name: 'Ir a pagar' }).click();
+    await page.getByRole('button', { name: 'Confirmar compra' }).click();
+    // Validación en cliente: no se envía nada con el formulario vacío.
+    await page.getByText('Escribe tu nombre completo').waitFor();
+    assert.match(page.url(), /\/cart\/checkout$/);
+
+    await page.getByLabel('Nombre completo').fill('Cliente E2E');
+    await page.getByLabel('Dirección').fill('Av. Túpac Amaru 210');
+    await page.getByLabel('Ciudad').fill('Lima');
+    await page.getByLabel('Teléfono').fill('+51 987654321');
+    await page.getByLabel(paymentLabel).check();
+    await page.getByLabel('Acepto las condiciones de compra').check();
+    await page.getByRole('button', { name: 'Confirmar compra' }).click();
+    await page.waitForURL(/\/orders\/[0-9a-f-]{36}$/);
+    await page.getByTestId('order-status').waitFor();
+    await watchStatus();
+  }
+
+  before(async () => {
+    browser = await chromium.launch();
+    page = await browser.newPage();
+    // Registra los CustomEvent entre MFEs para comprobar que son la vía de comunicación.
+    await page.addInitScript((names) => {
+      window.__mfeEvents = [];
+      for (const n of names)
+        window.addEventListener(n, (e) => window.__mfeEvents.push([n, e.detail]));
+    }, MFE_EVENTS);
+
+    await page.goto(`${SHELL}/login`);
+    await page.getByLabel('Email').fill(EMAIL);
+    await page.getByLabel('Contraseña').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Entrar' }).click();
+    await page.waitForURL(`${SHELL}/catalog`);
+  });
+
+  after(() => browser?.close());
+
+  it('añadir desde el catálogo sube el contador del Shell vía CustomEvent', async () => {
+    await page.getByTestId('cart-count').filter({ hasText: /^0$/ }).waitFor();
+    await addFromSearch('mx master 3s');
+    await page.getByTestId('add-to-cart').click();
+    await page.getByTestId('cart-count').filter({ hasText: /^1$/ }).waitFor();
+    await page.getByRole('button', { name: 'Añadido ✓' }).waitFor();
+    await page.getByTestId('add-to-cart').click();
+    await page.getByTestId('cart-count').filter({ hasText: /^2$/ }).waitFor();
+
+    const events = await page.evaluate(() => window.__mfeEvents);
+    const added = events.filter(([n]) => n === 'cart:item-added');
+    assert.equal(added.length, 2);
+    assert.match(added[0][1].name, /MX Master 3S/i);
+    assert.deepEqual(events.filter(([n]) => n === 'cart:updated').at(-1)[1].count, 2);
+  });
+
+  it('el carrito persiste en localStorage al recargar', async () => {
+    await page.reload();
+    await page.getByTestId('cart-count').filter({ hasText: /^2$/ }).waitFor();
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('techstore.cart.v1')));
+    assert.equal(stored[0].quantity, 2);
+  });
+
+  it('checkout: el pedido pasa de PENDING a CONFIRMED en vivo (SSE, sin recargar)', async () => {
+    await checkout();
+    const { statuses, noReload } = await finalStatus();
+    assert.deepEqual(statuses, ['PENDING', 'CONFIRMED']);
+    assert.equal(noReload, true);
+    await page.getByTestId('cart-count').filter({ hasText: /^0$/ }).waitFor();
+    await page.getByTestId('order-toast').waitFor();
+    const names = (await page.evaluate(() => window.__mfeEvents)).map(([n]) => n);
+    assert.ok(names.includes('cart:cleared') && names.includes('order:created'));
+  });
+
+  it('stock insuficiente: el pedido pasa a CANCELLED con su motivo', async () => {
+    await addFromSearch('playstation 5');
+    await page.getByTestId('product-link').click();
+    await page.getByTestId('detail-quantity').selectOption('3');
+    await page.getByTestId('add-to-cart').click();
+    await page.getByTestId('cart-count').filter({ hasText: /^3$/ }).waitFor();
+
+    await checkout();
+    const { statuses, noReload } = await finalStatus();
+    assert.deepEqual(statuses, ['PENDING', 'CANCELLED']);
+    assert.equal(noReload, true);
+    assert.match(
+      await page.getByTestId('cancel-reason').textContent(),
+      /stock insuficiente para PlayStation 5.*pedidos 3/i,
+    );
+  });
+
+  it('la lista de pedidos muestra los estados', async () => {
+    await page.getByRole('link', { name: 'Mis pedidos', exact: true }).click();
+    await page.getByTestId('order-row').first().waitFor();
+    const statuses = await page
+      .getByTestId('order-row')
+      .locator('[data-testid="order-status"]')
+      .evaluateAll((els) => els.slice(0, 2).map((e) => e.dataset.status));
+    assert.deepEqual(statuses, ['CANCELLED', 'CONFIRMED']);
+  });
+});

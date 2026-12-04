@@ -3,10 +3,13 @@ import { Link, useParams } from 'react-router-dom';
 import { Card } from 'shell/ui';
 import { NotFoundError, catalogApi, formatPrice } from '../api/catalog';
 import { useBasePath } from '../basePath';
+import { AddToCartButton } from '../components/AddToCartButton';
+import { useState } from 'react';
 
 export function ProductDetailPage() {
   const { id = '' } = useParams();
   const base = useBasePath();
+  const [quantity, setQuantity] = useState(1);
   const product = useQuery({
     queryKey: ['catalog', 'product', id],
     queryFn: () => catalogApi.get(id),
@@ -44,6 +47,26 @@ export function ProductDetailPage() {
               </p>
               <p className="whitespace-pre-line text-slate-700">{product.data.description}</p>
               <p className="text-xs text-slate-500">SKU: {product.data.sku}</p>
+              <div className="flex max-w-sm items-end gap-3">
+                <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+                  Cantidad
+                  <select
+                    value={quantity}
+                    onChange={(e) => setQuantity(Number(e.target.value))}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                    data-testid="detail-quantity"
+                  >
+                    {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex-1">
+                  <AddToCartButton product={product.data} quantity={quantity} />
+                </div>
+              </div>
             </div>
           </div>
         </Card>

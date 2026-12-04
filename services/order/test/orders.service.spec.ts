@@ -1,5 +1,4 @@
 import {
-  ConflictException,
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -60,12 +59,19 @@ describe('OrdersService.create', () => {
           { productId: laptop.id, quantity: 1 },
           { productId: mouse.id, quantity: 2 },
         ],
+        shippingAddress: { fullName: ' Ana ', line1: 'Av. 1', city: 'Lima', phone: '987654321' },
       },
       'corr-1',
     );
     expect(res.status).toBe(OrderStatus.Pending);
     expect(res.totalCents).toBe(100000 + 2 * 2500);
     expect(res.items.map((i) => i.productName)).toEqual(['Laptop', 'Mouse']);
+    expect(res.shippingAddress).toEqual({
+      fullName: 'Ana',
+      line1: 'Av. 1',
+      city: 'Lima',
+      phone: '987654321',
+    });
 
     const [order, event] = repo.createWithEvent.mock.calls[0];
     expect(order.userId).toBe(user);
@@ -96,12 +102,11 @@ describe('OrdersService.create', () => {
     ]);
   });
 
-  it('responde 409 si no hay stock y no guarda nada', async () => {
+  it('con stock insuficiente según CheckStock crea el pedido PENDING: decide la reserva', async () => {
     const { service, repo } = setup({ available: false });
-    await expect(
-      service.create(user, { items: [{ productId: laptop.id, quantity: 3 }] }, 'c'),
-    ).rejects.toBeInstanceOf(ConflictException);
-    expect(repo.createWithEvent).not.toHaveBeenCalled();
+    const res = await service.create(user, { items: [{ productId: laptop.id, quantity: 3 }] }, 'c');
+    expect(res.status).toBe(OrderStatus.Pending);
+    expect(repo.createWithEvent).toHaveBeenCalledTimes(1);
   });
 
   it('responde 422 si un producto no existe en el catálogo', async () => {

@@ -11,6 +11,8 @@ import { RegisterPage } from './pages/RegisterPage';
 
 // El remote se descarga en runtime (remoteEntry.js) solo al entrar en /catalog.
 const CatalogApp = lazy(() => import('mfeCatalog/App'));
+const CartApp = lazy(() => import('mfeCart/App'));
+const OrdersApp = lazy(() => import('mfeOrders/App'));
 
 export function App() {
   return (
@@ -33,6 +35,24 @@ export function App() {
             <RemoteBoundary name="Catálogo">
               <CatalogApp basePath="/catalog" />
             </RemoteBoundary>
+          }
+        />
+        <Route
+          path="cart/*"
+          element={
+            <RemoteBoundary name="Carrito">
+              <CartApp basePath="/cart" />
+            </RemoteBoundary>
+          }
+        />
+        <Route
+          path="orders/*"
+          element={
+            <RequireAuth>
+              <RemoteBoundary name="Pedidos">
+                <OrdersApp basePath="/orders" />
+              </RemoteBoundary>
+            </RequireAuth>
           }
         />
         <Route path="*" element={<NotFoundPage />} />

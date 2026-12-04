@@ -2,7 +2,7 @@
   "name": "@techstore/mfe-catalog",
   "version": "1.0.0",
   "private": true,
-  "description": "Microfrontend Catálogo (remote): listado con búsqueda, filtros y paginación, y detalle",
+  "description": "Microfrontend Cat\u00e1logo (remote): listado con b\u00fasqueda, filtros y paginaci\u00f3n, y detalle",
   "scripts": {
     "dev": "webpack serve --mode development",
     "build": "webpack --mode production",
@@ -17,6 +17,7 @@
     "react-router-dom": "^6.28.0"
   },
   "devDependencies": {
+    "@techstore/session": "workspace:*",
     "@techstore/ui": "workspace:*",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

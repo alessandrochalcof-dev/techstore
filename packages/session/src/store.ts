@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { Tokens } from '../api/http';
+import type { Tokens } from './http';
 
 export interface SessionUser {
   id: string;

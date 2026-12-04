@@ -1,5 +1,4 @@
 import {
-  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -33,8 +32,8 @@ export class OrdersService {
   ) {}
 
   /**
-   * Inicio de la saga "Comprar": precios desde catalog (REST), stock por gRPC, y pedido PENDING +
-   * order.created en el outbox en una sola transacción.
+   * Inicio de la saga "Comprar": precios desde catalog (REST), consulta de stock por gRPC (503 si
+   * Inventory no responde) y pedido PENDING + order.created en el outbox en una sola transacción.
    */
   async create(
     userId: string,
@@ -69,9 +68,12 @@ export class OrdersService {
       throw new ServiceUnavailableException('Inventario no disponible');
     }
     if (!stock.available) {
-      throw new ConflictException({
-        message: 'Stock insuficiente',
+      // Consulta orientativa: la reserva en Inventory es la fuente de verdad. Si no alcanza,
+      // la saga publica stock.failed y el pedido pasa a CANCELLED con el motivo (se notifica).
+      this.logger.warn({
+        message: 'CheckStock indica stock insuficiente; la reserva decidirá',
         items: stock.items.filter((i) => i.available < i.requested),
+        correlationId,
       });
     }
 
@@ -80,6 +82,14 @@ export class OrdersService {
       userId,
       status: OrderStatus.Pending,
       cancelReason: null,
+      shippingAddress: dto.shippingAddress
+        ? {
+            fullName: dto.shippingAddress.fullName.trim(),
+            line1: dto.shippingAddress.line1.trim(),
+            city: dto.shippingAddress.city.trim(),
+            phone: dto.shippingAddress.phone.trim(),
+          }
+        : null,
       items: items.map((i, idx) =>
         Object.assign(new OrderItem(), {
           productId: i.productId,

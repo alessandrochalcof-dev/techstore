@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom';
 import { Navbar } from './Navbar';
+import { OrderToast } from './OrderToast';
 
 export function Layout() {
   return (
@@ -11,6 +12,7 @@ export function Layout() {
       <footer className="border-t border-slate-200 py-4 text-center text-xs text-slate-500">
         TechStore · Desarrollo de Aplicaciones Web
       </footer>
+      <OrderToast />
     </div>
   );
 }

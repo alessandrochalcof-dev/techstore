@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { authApi, type Credentials } from '../api/client';
 import { AuthForm } from '../components/AuthForm';
-import { useSession } from '../store/session';
+import { useSession } from '@techstore/session';
 
 interface LocationState {
   from?: string;
