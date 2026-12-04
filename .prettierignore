@@ -5,3 +5,4 @@ coverage
 .turbo
 CLAUDE.md
 gateway/kong.yml
+docs/zap-reporte.html

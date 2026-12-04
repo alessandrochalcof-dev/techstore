@@ -1,29 +1,43 @@
 # Arquitectura de TechStore
 
-E-commerce distribuido y orientado a eventos. El navegador carga un **Shell** con tres
-microfrontends; toda llamada al backend pasa por **Kong**. Seis microservicios (cuatro en NestJS,
-dos en Go) tienen cada uno **su propia base de datos** y se coordinan con eventos en **RabbitMQ**
-(la saga «Comprar»). La única llamada síncrona entre servicios en el flujo de compra es la
-consulta de stock por **gRPC**.
+E-commerce distribuido y orientado a eventos. El navegador entra **solo por el WAF**
+(ModSecurity + OWASP CRS, `https://localhost`), que sirve el **Shell** y sus tres
+microfrontends bajo el mismo origen y reenvía la API a **Kong**. La identidad la da **Keycloak**
+(OIDC, tokens RS256). Cinco microservicios (tres en NestJS, dos en Go) tienen cada uno **su
+propia base de datos** y se coordinan con eventos en **RabbitMQ** (la saga «Comprar»). La única
+llamada síncrona entre servicios en el flujo de compra es la consulta de stock por **gRPC**.
+**Todos los saltos van cifrados con TLS** (CA local de desarrollo). Seguridad por capas:
+[seguridad.md](seguridad.md).
 
 ## 1. Vista general
 
 ```mermaid
 flowchart LR
   subgraph Navegador
-    shell["Shell (host) :3000<br/>layout, sesión Zustand"]
-    mcat["mfe-catalog :3001"]
-    mcart["mfe-cart :3002"]
-    mord["mfe-orders :3003"]
-    shell -. "Module Federation (runtime)" .-> mcat & mcart & mord
+    shell["Shell (host)<br/>sesión OIDC en memoria"]
+    mcat["mfe-catalog"]
+    mcart["mfe-cart"]
+    mord["mfe-orders"]
+    shell -. "Module Federation (runtime)<br/>/mfe/*/remoteEntry.js" .-> mcat & mcart & mord
     mcat <-. "CustomEvent<br/>cart:*, order:created" .-> mcart
   end
 
-  kong["Kong DB-less :8000 / gRPC :9080<br/>jwt · rate-limiting · cors · correlation-id<br/>request-size-limiting · prometheus · opentelemetry"]
-  shell & mcat & mcart & mord -- "REST + JWT · SSE" --> kong
+  kc["Keycloak :8180 (HTTPS)<br/>realm techstore · RS256 · JWKS"]
+  shell -- "OIDC Code + PKCE" --> kc
+
+  waf["WAF :443 (80 → 301)<br/>nginx + ModSecurity + OWASP CRS<br/>HSTS · CSP · reglas propias"]
+  Navegador -- "HTTPS (mismo origen)" --> waf
+
+  subgraph SPAs["SPAs (nginx, HTTPS interno)"]
+    sshell[shell]
+    sremotes["mfe-catalog · mfe-cart · mfe-orders"]
+  end
+  waf -- "/ y /mfe/*" --> SPAs
+
+  kong["Kong DB-less (HTTPS 8000 / grpcs 9080)<br/>jwt RS256 · rate-limiting · cors · correlation-id<br/>request-size-limiting · prometheus · opentelemetry"]
+  waf -- "/api (REST, SSE) · gRPC" --> kong
 
   subgraph NestJS
-    auth[auth]
     order[order]
     payment[payment]
     notif[notification]
@@ -33,55 +47,109 @@ flowchart LR
     inv["inventory (gRPC + consumer)"]
   end
 
-  kong -- "/api/auth" --> auth
+  kong -- "/api/auth/me → userinfo" --> kc
   kong -- "/api/products" --> catalog
   kong -- "/api/orders" --> order
   kong -- "/api/notifications (SSE)" --> notif
   kong -- "CheckStock (demo gRPC)" --> inv
 
-  order -- "REST: precios" --> catalog
-  order -- "gRPC: CheckStock" --> inv
+  order -- "HTTPS: precios" --> catalog
+  order -- "gRPC + TLS: CheckStock" --> inv
+  catalog & order & notif & inv -. "JWKS (HTTPS)" .-> kc
 
-  bus{{"RabbitMQ<br/>exchange topic techstore.events<br/>colas durables · retry · DLQ"}}
+  bus{{"RabbitMQ (amqps 5671)<br/>exchange topic techstore.events<br/>colas durables · retry · DLQ"}}
   order & inv & payment <--> bus
   bus --> notif
 
-  subgraph PostgreSQL 16
-    adb[(auth_db)]
+  subgraph PostgreSQL 16 ["PostgreSQL 16 (TLS obligatorio)"]
+    kdb[(keycloak_db)]
     cdb[(catalog_db)]
     odb[(orders_db)]
     idb[(inventory_db)]
     pdb[(payments_db)]
   end
-  auth --- adb
+  kc --- kdb
   catalog --- cdb
   order --- odb
   inv --- idb
   payment --- pdb
   redis[(Redis)]
   catalog -- "caché de listados" --- redis
+  notif -- "idempotencia de correos" --- redis
 
-  subgraph Observabilidad
+  subgraph Observabilidad["Observabilidad (127.0.0.1)"]
     prom[Prometheus :9090] --> graf[Grafana :3300]
     jaeger[Jaeger :16686]
   end
-  prom -. "/metrics" .-> kong & auth & catalog & order & inv & payment & notif & bus
-  kong & order & inv & payment & catalog & notif & auth -. "OTLP" .-> jaeger
+  prom -. "/metrics (HTTPS)" .-> kong & catalog & order & inv & payment & notif & bus
+  kong & order & inv & payment & catalog & notif -. "OTLP" .-> jaeger
 ```
 
-| Pieza        | Tecnología                          | Responsabilidad                                                      |
-| ------------ | ----------------------------------- | -------------------------------------------------------------------- |
-| Shell        | React 18, Webpack 5 MF, Zustand     | Layout, rutas, login/registro, sesión y cliente HTTP con refresh     |
-| mfe-catalog  | React, TanStack Query               | Listado, búsqueda, filtros y detalle; emite `cart:item-added`        |
-| mfe-cart     | React                               | Carrito en `localStorage`, checkout validado, `POST /api/orders`     |
-| mfe-orders   | React, TanStack Query, EventSource  | Lista y detalle de pedidos con estado en vivo (SSE)                  |
-| Kong         | Kong 3 DB-less (`gateway/kong.yml`) | Único punto de entrada: JWT, límites, CORS, correlation-id, métricas |
-| auth         | NestJS, TypeORM, argon2             | Registro, login, refresh rotativo, roles; emite JWT HS256            |
-| catalog      | Go, chi, pgx, Redis                 | CRUD de productos (escritura solo admin) con caché                   |
-| inventory    | Go, gRPC, pgx                       | Stock y reservas; `CheckStock` gRPC; consume `order.created` y pagos |
-| order        | NestJS, TypeORM, Outbox             | Crea pedidos y orquesta su estado según los eventos de la saga       |
-| payment      | NestJS, TypeORM, Outbox             | Cobro simulado por tokens de prueba                                  |
-| notification | NestJS                              | Correo simulado (log) y SSE de cambios de estado por usuario         |
+| Pieza        | Tecnología                                      | Responsabilidad                                                                    |
+| ------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------- |
+| WAF          | nginx + ModSecurity v3 + OWASP CRS 4            | Único punto público: TLS del navegador, filtrado de ataques, cabeceras, HTTP→HTTPS |
+| Keycloak     | Keycloak 26 (OIDC)                              | Login, registro, roles; emite tokens RS256 y publica la JWKS                       |
+| Shell        | React 18, Webpack 5 MF, Zustand, oidc-client-ts | Layout, rutas, login OIDC (PKCE), token en memoria y renovación silenciosa         |
+| mfe-catalog  | React, TanStack Query                           | Listado, búsqueda, filtros y detalle; emite `cart:item-added`                      |
+| mfe-cart     | React                                           | Carrito en `localStorage`, checkout validado, `POST /api/orders`                   |
+| mfe-orders   | React, TanStack Query, fetch-event-source       | Lista y detalle de pedidos con estado en vivo (SSE con Bearer en la cabecera)      |
+| Kong         | Kong 3 DB-less (`gateway/kong.yml`)             | Gateway detrás del WAF: JWT RS256, límites, CORS, correlation-id, métricas         |
+| catalog      | Go, chi, pgx, Redis                             | CRUD de productos (escritura solo admin) con caché                                 |
+| inventory    | Go, gRPC, pgx                                   | Stock y reservas; `CheckStock` gRPC; consume `order.created` y pagos               |
+| order        | NestJS, TypeORM, Outbox                         | Crea pedidos y orquesta su estado según los eventos de la saga                     |
+| payment      | NestJS, TypeORM, Outbox                         | Cobro simulado por tokens de prueba                                                |
+| notification | NestJS, Redis                                   | Correo simulado (log) y SSE de cambios de estado por usuario                       |
+
+### 1.1 TLS en cada salto
+
+```mermaid
+flowchart LR
+  B[Navegador] -- "HTTPS 443<br/>cert waf" --> W[WAF]
+  B -- "HTTPS 8180<br/>cert keycloak" --> KC[Keycloak]
+  W -- "HTTPS · proxy_ssl_verify" --> SPA[SPAs :8443]
+  W -- "HTTPS / grpcs · proxy_ssl_verify" --> K[Kong]
+  K -- "HTTPS / grpcs · tls_verify" --> S[Servicios]
+  K -- "HTTPS (clave del realm, userinfo)" --> KC
+  S -- "HTTPS (JWKS)" --> KC
+  S -- "sslmode=verify-full" --> PG[(PostgreSQL)]
+  KC -- "JDBC verify-full" --> PG
+  S -- "amqps (CA + nombre)" --> MQ[(RabbitMQ)]
+  O[Order] -- "gRPC + TLS (CA)" --> I[Inventory]
+```
+
+Todos los clientes validan **la CA local y el nombre del host**; Postgres rechaza conexiones TCP
+sin TLS y RabbitMQ no tiene listener en claro. Solo el WAF (80/443) y Keycloak (8180) se publican
+en el host.
+
+### 1.2 Login OIDC (Authorization Code + PKCE)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Usuario
+  participant S as Shell (navegador)
+  participant KC as Keycloak
+  participant W as WAF
+  participant K as Kong
+  participant SV as Servicio (Guard)
+
+  U->>S: /login
+  S->>S: genera code_verifier y code_challenge (S256)
+  S->>KC: redirige a /auth?client_id=techstore-web&code_challenge=…
+  U->>KC: usuario y contraseña (el Shell nunca los ve)
+  KC-->>S: 302 a https://localhost/auth/callback?code=…
+  S->>KC: POST /token (code + code_verifier)
+  KC-->>S: access token RS256 (iss, aud=techstore-api, roles, 15 min)
+  S->>S: guarda el token en memoria (store de sesión)
+  S->>W: GET /api/orders · Authorization: Bearer …
+  W->>W: reglas CRS (SQLi, XSS…)
+  W->>K: HTTPS
+  K->>K: plugin jwt: firma RS256 (clave del realm), iss, exp
+  K->>SV: HTTPS
+  SV->>SV: Guard: firma con la JWKS, iss, aud, exp, roles
+  SV-->>U: 200
+  Note over S,KC: antes de caducar: signinSilent en un iframe (sesión de Keycloak)<br/>ante un 401: una sola renovación y reintento
+```
 
 ## 2. Secuencia de «Comprar» (saga coreografiada)
 
@@ -89,6 +157,7 @@ flowchart LR
 sequenceDiagram
   autonumber
   actor U as Cliente (mfe-cart)
+  participant W as WAF
   participant K as Kong
   participant O as Order
   participant C as Catalog
@@ -97,7 +166,9 @@ sequenceDiagram
   participant P as Payment
   participant N as Notification
 
-  U->>K: POST /api/orders (JWT)
+  U->>W: POST /api/orders (JWT de Keycloak, HTTPS)
+  W->>W: reglas OWASP CRS
+  W->>K: HTTPS
   K->>K: valida JWT, rate limit, X-Correlation-ID, traceparent
   K->>O: POST /api/orders
   O->>O: valida DTO
@@ -200,13 +271,6 @@ flowchart LR
 
 ```mermaid
 erDiagram
-  USERS {
-    uuid id PK
-    varchar email UK
-    varchar password_hash
-    varchar role "admin | customer"
-    varchar refresh_token_hash
-  }
   PRODUCTS {
     uuid id PK
     varchar sku UK
@@ -228,7 +292,7 @@ erDiagram
   }
   ORDERS {
     uuid id PK
-    uuid user_id "id de auth"
+    uuid user_id "sub de Keycloak"
     varchar status "PENDING | CONFIRMED | CANCELLED"
     int total_cents
     varchar cancel_reason
@@ -267,13 +331,13 @@ erDiagram
   ORDERS ||--|{ ORDER_ITEMS : "contiene"
 ```
 
-| Base           | Servicio  | Tablas                                                |
-| -------------- | --------- | ----------------------------------------------------- |
-| `auth_db`      | auth      | `users`                                               |
-| `catalog_db`   | catalog   | `products` (+ caché en Redis)                         |
-| `inventory_db` | inventory | `stock`, `reservations`, `processed_events`           |
-| `orders_db`    | order     | `orders`, `order_items`, `outbox`, `processed_events` |
-| `payments_db`  | payment   | `payments`, `outbox`, `processed_events`              |
+| Base           | Servicio  | Tablas                                                 |
+| -------------- | --------- | ------------------------------------------------------ |
+| `keycloak_db`  | Keycloak  | esquema propio de Keycloak (usuarios, realm, sesiones) |
+| `catalog_db`   | catalog   | `products` (+ caché en Redis)                          |
+| `inventory_db` | inventory | `stock`, `reservations`, `processed_events`            |
+| `orders_db`    | order     | `orders`, `order_items`, `outbox`, `processed_events`  |
+| `payments_db`  | payment   | `payments`, `outbox`, `processed_events`               |
 
 - No hay claves foráneas ni consultas entre bases: los servicios solo comparten **identificadores**
   (`productId`, `userId`, `orderId`). Order copia nombre y precio de cada producto en
@@ -283,8 +347,10 @@ erDiagram
 
 ## 5. Transversal
 
-- **Seguridad**: Kong valida firma, `exp` e `iss` del JWT; el servicio vuelve a validar y aplica
-  roles con Guards (defensa en profundidad). Secretos solo por variables de entorno.
+- **Seguridad**: WAF (ModSecurity + CRS) como único punto público; TLS en todos los saltos;
+  identidad en Keycloak (OIDC + PKCE, RS256). Kong valida firma, `exp` e `iss` del JWT y cada
+  servicio vuelve a validar con la JWKS y aplica roles con Guards (defensa en profundidad).
+  Secretos solo por variables de entorno. Detalle: [seguridad.md](seguridad.md).
 - **Observabilidad**: logs JSON con `correlationId` y `trace_id`; `/metrics` en cada servicio;
   trazas OpenTelemetry → Jaeger; dashboard de Grafana provisionado. Detalle en el README.
 - **Salud**: cada servicio expone `/health` (BD y broker) usado por los healthchecks de Compose;

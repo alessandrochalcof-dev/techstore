@@ -5,7 +5,7 @@ import { after, before, describe, it } from 'node:test';
 import { keycloakToken } from './keycloak.mjs';
 import { authMetadata, inventoryClient, productInStock } from './stock.mjs';
 
-const API = process.env.E2E_API_URL ?? 'http://localhost:8000/api';
+const API = process.env.E2E_API_URL ?? 'https://localhost/api';
 const MAX_AMOUNT = Number(process.env.PAYMENT_MAX_AMOUNT_CENTS ?? 500000);
 
 // --- utilidades -------------------------------------------------------------------------

@@ -4,9 +4,21 @@ name: techstore
 # las métricas las recoge Prometheus de /metrics y los logs van a stdout en JSON.
 # Validación de tokens de Keycloak en los servicios (JWKS por la red interna, iss público).
 x-keycloak-auth: &keycloak-auth
-  KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/techstore/protocol/openid-connect/certs
-  KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
+  KEYCLOAK_JWKS_URL: https://keycloak:8443/realms/techstore/protocol/openid-connect/certs
+  KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}/realms/techstore
   KEYCLOAK_AUDIENCE: techstore-api
+
+# CA local de desarrollo (make certs) montada en cada contenedor que habla TLS con otro.
+x-ca-volume: &ca-volume ./certs/ca.crt:/etc/techstore/tls/ca.crt:ro
+
+# Clientes de PostgreSQL: TLS obligatorio validando CA y nombre del host.
+x-postgres-tls: &postgres-tls
+  DB_SSLMODE: verify-full
+  DB_SSLROOTCERT: /etc/techstore/tls/ca.crt
+
+# Node confía en la CA local además de las raíces del sistema.
+x-node-ca: &node-ca
+  NODE_EXTRA_CA_CERTS: /etc/techstore/tls/ca.crt
 
 x-otel: &otel
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
@@ -16,14 +28,17 @@ x-otel: &otel
 services:
   postgres:
     image: postgres:16-alpine
+    entrypoint: ['/usr/local/bin/entrypoint-tls.sh']
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: postgres
-    ports: ['${POSTGRES_PORT:-5432}:5432']
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
+      - ./postgres/entrypoint-tls.sh:/usr/local/bin/entrypoint-tls.sh:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./certs/postgres:/certs:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d postgres']
       interval: 5s
@@ -36,13 +51,14 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
-    ports:
-      - '${RABBITMQ_PORT:-5672}:5672'
-      - '${RABBITMQ_MGMT_PORT:-15672}:15672'
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
       # management (UI en :15672) + prometheus (métricas por cola en :15692, solo red interna)
       - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-tls.conf:ro
+      - ./certs/ca.crt:/etc/rabbitmq/tls/ca.crt:ro
+      - ./certs/rabbitmq/tls.crt:/etc/rabbitmq/tls/tls.crt:ro
+      - ./certs/rabbitmq/tls.key:/etc/rabbitmq/tls/tls.key:ro
     healthcheck:
       test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
       interval: 10s
@@ -53,7 +69,6 @@ services:
   redis:
     image: redis:7-alpine
     command: ['redis-server', '--appendonly', 'yes']
-    ports: ['${REDIS_PORT:-6379}:6379']
     volumes:
       - redis_data:/data
     healthcheck:
@@ -71,19 +86,25 @@ services:
     command: ['start', '--import-realm']
     environment:
       KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db?sslmode=verify-full&sslrootcert=/etc/techstore/tls/ca.crt
       KC_DB_USERNAME: ${POSTGRES_USER:?}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
-      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true'
-      KC_HTTP_ENABLED: 'true'
+      # Solo HTTPS (8443) con el certificado de keycloak (SAN keycloak, localhost). La interfaz
+      # de gestión (9000: /health) queda en HTTP interno para el healthcheck de Docker.
+      KC_HTTP_ENABLED: 'false'
+      KC_HTTPS_PORT: '8443'
+      KC_HTTPS_CERTIFICATE_FILE: /etc/techstore/tls/server.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /etc/techstore/tls/server.key
+      KC_HTTP_MANAGEMENT_SCHEME: http
       KC_HEALTH_ENABLED: 'true'
       KC_PROXY_HEADERS: xforwarded
       KC_LOG_CONSOLE_OUTPUT: json
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?}
       # Marcadores ${...} del realm importado (usuarios de prueba y cliente de pruebas).
-      SHELL_PUBLIC_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
+      SHELL_PUBLIC_URL: ${PUBLIC_URL:-https://localhost}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
       CUSTOMER_EMAIL: ${CUSTOMER_EMAIL:?}
@@ -91,8 +112,11 @@ services:
       KEYCLOAK_TESTS_CLIENT_SECRET: ${KEYCLOAK_TESTS_CLIENT_SECRET:?}
     volumes:
       - ./keycloak/realm-techstore.json:/opt/keycloak/data/import/realm-techstore.json:ro
+      - *ca-volume
+      - ./certs/keycloak/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/keycloak/tls.key:/etc/techstore/tls/server.key:ro
     ports:
-      - '${KEYCLOAK_PORT:-8180}:8080'
+      - '${KEYCLOAK_PORT:-8180}:8443'
     healthcheck:
       # La imagen no trae curl: petición HTTP a mano al puerto de gestión (9000).
       test:
@@ -113,7 +137,11 @@ services:
       context: ..
       dockerfile: services/catalog/Dockerfile
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *postgres-tls]
+      # Solo HTTPS (Kong, Prometheus y el healthcheck validan con la CA local).
+      TLS_CERT: /etc/techstore/tls/server.crt
+      TLS_KEY: /etc/techstore/tls/server.key
+      SSL_CERT_FILE: /etc/techstore/tls/ca.crt
       PORT: 8080
       DB_HOST: postgres
       DB_PORT: 5432
@@ -123,6 +151,10 @@ services:
       REDIS_ADDR: redis:6379
       CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-300}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - *ca-volume
+      - ./certs/catalog/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/catalog/tls.key:/etc/techstore/tls/server.key:ro
     depends_on:
       keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -135,19 +167,27 @@ services:
       dockerfile: services/inventory/Dockerfile
     restart: unless-stopped
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *postgres-tls]
+      # Go valida TLS (amqps) con este pool de CAs en lugar del del sistema.
+      SSL_CERT_FILE: /etc/techstore/tls/ca.crt
       GRPC_PORT: 50051
+      GRPC_TLS_CERT: /etc/techstore/tls/inventory.crt
+      GRPC_TLS_KEY: /etc/techstore/tls/inventory.key
       HTTP_PORT: 8081
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: inventory_db
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS: ${INVENTORY_RETRY_DELAYS:-1s,5s,25s}
-      CATALOG_URL: http://catalog:8080
+      CATALOG_URL: https://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - *ca-volume
+      - ./certs/inventory/tls.crt:/etc/techstore/tls/inventory.crt:ro
+      - ./certs/inventory/tls.key:/etc/techstore/tls/inventory.key:ro
     depends_on:
       keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -161,20 +201,28 @@ services:
       args: { SERVICE: order }
     restart: unless-stopped
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *postgres-tls, *node-ca]
+      # Solo HTTPS (Kong, Prometheus y el healthcheck validan con la CA local).
+      TLS_CERT: /etc/techstore/tls/server.crt
+      TLS_KEY: /etc/techstore/tls/server.key
       PORT: 3000
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: orders_db
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${ORDER_RETRY_DELAYS_MS:-1000,5000,25000}
       OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
       INVENTORY_GRPC_URL: inventory:50051
-      CATALOG_URL: http://catalog:8080
+      INVENTORY_GRPC_CA: /etc/techstore/tls/ca.crt
+      CATALOG_URL: https://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - *ca-volume
+      - ./certs/order/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/order/tls.key:/etc/techstore/tls/server.key:ro
     depends_on:
       keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -189,19 +237,26 @@ services:
       args: { SERVICE: payment }
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *postgres-tls, *node-ca]
+      # Solo HTTPS (Kong, Prometheus y el healthcheck validan con la CA local).
+      TLS_CERT: /etc/techstore/tls/server.crt
+      TLS_KEY: /etc/techstore/tls/server.key
       PORT: 3000
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: payments_db
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${PAYMENT_RETRY_DELAYS_MS:-1000,5000,25000}
       OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
       PAYMENT_MAX_AMOUNT_CENTS: ${PAYMENT_MAX_AMOUNT_CENTS:-500000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - *ca-volume
+      - ./certs/payment/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/payment/tls.key:/etc/techstore/tls/server.key:ro
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -214,14 +269,21 @@ services:
       args: { SERVICE: notification }
     restart: unless-stopped
     environment:
-      <<: [*otel, *keycloak-auth]
+      <<: [*otel, *keycloak-auth, *node-ca]
+      # Solo HTTPS (Kong, Prometheus y el healthcheck validan con la CA local).
+      TLS_CERT: /etc/techstore/tls/server.crt
+      TLS_KEY: /etc/techstore/tls/server.key
       PORT: 3000
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${NOTIFICATION_RETRY_DELAYS_MS:-1000,5000,25000}
       REDIS_URL: redis://redis:6379
       SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-15000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - *ca-volume
+      - ./certs/notification/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/notification/tls.key:/etc/techstore/tls/server.key:ro
     depends_on:
       keycloak: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -233,8 +295,17 @@ services:
     entrypoint: ['/bin/sh', '/kong/docker-entrypoint.sh']
     environment:
       KONG_DATABASE: 'off'
-      KONG_PROXY_LISTEN: 0.0.0.0:8000, 0.0.0.0:9080 http2
+      # Proxy solo con TLS: REST en 8000 y gRPC (HTTP/2) en 9080, certificado de kong.
+      KONG_PROXY_LISTEN: 0.0.0.0:8000 ssl, 0.0.0.0:9080 http2 ssl
+      KONG_SSL_CERT: /etc/techstore/tls/server.crt
+      KONG_SSL_CERT_KEY: /etc/techstore/tls/server.key
+      KONG_SSL_PROTOCOLS: TLSv1.2 TLSv1.3
       KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      # Upstreams gRPC con TLS: valida certificado contra la CA local y el nombre del servicio.
+      KONG_NGINX_PROXY_GRPC_SSL_VERIFY: 'on'
+      KONG_NGINX_PROXY_GRPC_SSL_TRUSTED_CERTIFICATE: /etc/techstore/tls/ca.crt
+      KONG_NGINX_PROXY_GRPC_SSL_SERVER_NAME: 'on'
+      KONG_NGINX_PROXY_GRPC_SSL_NAME: inventory
       KONG_STATUS_LISTEN: 0.0.0.0:8100
       KONG_PROXY_ERROR_LOG: /dev/stderr
       KONG_ADMIN_ACCESS_LOG: 'off'
@@ -246,10 +317,11 @@ services:
       # Sin respuestas caducadas: al recrearse, un contenedor puede ceder su IP a otro servicio.
       KONG_DNS_STALE_TTL: '0'
       # El entrypoint descarga la clave pública del realm y la inyecta en kong.yml.
-      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      KEYCLOAK_INTERNAL_HOST: keycloak
+      KEYCLOAK_INTERNAL_PORT: '8443'
       KEYCLOAK_REALM: techstore
-      KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003}
+      KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}/realms/techstore
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
       GLOBAL_RATE_LIMIT_PER_MINUTE: ${GLOBAL_RATE_LIMIT_PER_MINUTE:-300}
       # Trazas: Kong abre el span raíz de cada petición y lo propaga (W3C traceparent).
@@ -259,10 +331,9 @@ services:
       KONG_PROXY_ACCESS_LOG: 'off'
     volumes:
       - ../gateway:/kong:ro
-    ports:
-      - '${KONG_PORT:-8000}:8000'
-      - '${KONG_GRPC_PORT:-9080}:9080'
-      - '127.0.0.1:${KONG_ADMIN_PORT:-8001}:8001'
+      - *ca-volume
+      - ./certs/kong/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/kong/tls.key:/etc/techstore/tls/server.key:ro
     healthcheck:
       test: ['CMD', 'kong', 'health']
       interval: 10s
@@ -282,14 +353,17 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: shell
-        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
-        MFE_CATALOG_URL: ${PUBLIC_MFE_CATALOG_URL:-http://localhost:3001}
-        MFE_CART_URL: ${PUBLIC_MFE_CART_URL:-http://localhost:3002}
-        MFE_ORDERS_URL: ${PUBLIC_MFE_ORDERS_URL:-http://localhost:3003}
-        KEYCLOAK_REALM_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
-    ports: ['${SHELL_PORT:-3000}:80']
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        MFE_CATALOG_URL: ${PUBLIC_URL:-https://localhost}/mfe/catalog
+        MFE_CART_URL: ${PUBLIC_URL:-https://localhost}/mfe/cart
+        MFE_ORDERS_URL: ${PUBLIC_URL:-https://localhost}/mfe/orders
+        KEYCLOAK_REALM_URL: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}/realms/techstore
     depends_on:
       kong: { condition: service_healthy }
+    volumes:
+      - *ca-volume
+      - ./certs/shell/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/shell/tls.key:/etc/techstore/tls/server.key:ro
     networks: [techstore]
 
   # Remote independiente: si se apaga, el Shell muestra un fallback y sigue funcionando.
@@ -299,9 +373,12 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: mfe-catalog
-        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
-        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
-    ports: ['${MFE_CATALOG_PORT:-3001}:80']
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        SHELL_URL: ${PUBLIC_URL:-https://localhost}
+    volumes:
+      - *ca-volume
+      - ./certs/mfe-catalog/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/mfe-catalog/tls.key:/etc/techstore/tls/server.key:ro
     networks: [techstore]
 
   mfe-cart:
@@ -310,9 +387,12 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: mfe-cart
-        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
-        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
-    ports: ['${MFE_CART_PORT:-3002}:80']
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        SHELL_URL: ${PUBLIC_URL:-https://localhost}
+    volumes:
+      - *ca-volume
+      - ./certs/mfe-cart/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/mfe-cart/tls.key:/etc/techstore/tls/server.key:ro
     networks: [techstore]
 
   mfe-orders:
@@ -321,16 +401,64 @@ services:
       dockerfile: infra/docker/spa.Dockerfile
       args:
         APP: mfe-orders
-        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
-        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
-    ports: ['${MFE_ORDERS_PORT:-3003}:80']
+        API_URL: ${PUBLIC_API_URL:-https://localhost/api}
+        SHELL_URL: ${PUBLIC_URL:-https://localhost}
+    volumes:
+      - *ca-volume
+      - ./certs/mfe-orders/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/mfe-orders/tls.key:/etc/techstore/tls/server.key:ro
+    networks: [techstore]
+
+  # WAF (ModSecurity + OWASP CRS): ÚNICO punto de entrada público (80 → 301, 443 TLS).
+  # Sirve Shell, remotes, API (Kong) y gRPC bajo el mismo origen; ver infra/waf y docs/seguridad.md.
+  waf:
+    image: owasp/modsecurity-crs:nginx-alpine
+    environment:
+      PORT: 8080
+      SSL_PORT: 8443
+      # DetectionOnly para revisar falsos positivos; On = bloqueo (ver docs/seguridad.md).
+      MODSEC_RULE_ENGINE: ${WAF_RULE_ENGINE:-On}
+      PARANOIA: 1
+      BLOCKING_PARANOIA: 1
+      ANOMALY_INBOUND: 5
+      ANOMALY_OUTBOUND: 4
+      ALLOWED_METHODS: GET HEAD POST PUT DELETE OPTIONS
+      MODSEC_REQ_BODY_LIMIT: 1048576
+      MODSEC_AUDIT_LOG_FORMAT: JSON
+      MODSEC_AUDIT_LOG: /dev/stdout
+      KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}
+    volumes:
+      - ./waf/default.conf.template:/etc/nginx/templates/conf.d/default.conf.template:ro
+      - ./waf/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:/opt/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
+      - *ca-volume
+      - ./certs/waf/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/waf/tls.key:/etc/techstore/tls/server.key:ro
+    ports:
+      - '${WAF_HTTP_PORT:-80}:8080'
+      - '${WAF_HTTPS_PORT:-443}:8443'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'curl',
+          '-fsS',
+          '--cacert',
+          '/etc/techstore/tls/ca.crt',
+          'https://localhost:8443/health',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      kong: { condition: service_healthy }
+      shell: { condition: service_healthy }
     networks: [techstore]
 
   # --- Observabilidad -------------------------------------------------------------------
   jaeger:
     image: jaegertracing/jaeger:2.23.0
     ports:
-      - '${JAEGER_UI_PORT:-16686}:16686'
+      - '127.0.0.1:${JAEGER_UI_PORT:-16686}:16686'
     networks: [techstore]
 
   prometheus:
@@ -340,9 +468,10 @@ services:
       - --storage.tsdb.retention.time=7d
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - *ca-volume
       - prometheus_data:/prometheus
     ports:
-      - '${PROMETHEUS_PORT:-9090}:9090'
+      - '127.0.0.1:${PROMETHEUS_PORT:-9090}:9090'
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:9090/-/healthy']
       interval: 10s
@@ -364,7 +493,7 @@ services:
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
     ports:
-      - '${GRAFANA_PORT:-3300}:3000'
+      - '127.0.0.1:${GRAFANA_PORT:-3300}:3000'
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/api/health']
       interval: 10s

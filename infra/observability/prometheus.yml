@@ -5,20 +5,36 @@ global:
 
 scrape_configs:
   # Descubrimiento por DNS de Docker: con `--scale order=3` se recogen las tres réplicas.
-  - job_name: services
-    dns_sd_configs:
-      - names: [order, payment, notification]
-        type: A
-        port: 3000
-        refresh_interval: 15s
-      - names: [catalog]
-        type: A
-        port: 8080
-        refresh_interval: 15s
-      - names: [inventory]
-        type: A
-        port: 8081
-        refresh_interval: 15s
+  # Los servicios solo sirven HTTPS: DNS da IPs, así que el nombre a validar va en server_name
+  # (un job por servicio; la etiqueta job queda en `services`).
+  - job_name: services-order
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: order }
+    dns_sd_configs: [{ names: [order], type: A, port: 3000, refresh_interval: 15s }]
+    relabel_configs: [{ target_label: job, replacement: services }]
+
+  - job_name: services-payment
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: payment }
+    dns_sd_configs: [{ names: [payment], type: A, port: 3000, refresh_interval: 15s }]
+    relabel_configs: [{ target_label: job, replacement: services }]
+
+  - job_name: services-notification
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: notification }
+    dns_sd_configs: [{ names: [notification], type: A, port: 3000, refresh_interval: 15s }]
+    relabel_configs: [{ target_label: job, replacement: services }]
+
+  - job_name: services-catalog
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: catalog }
+    dns_sd_configs: [{ names: [catalog], type: A, port: 8080, refresh_interval: 15s }]
+    relabel_configs: [{ target_label: job, replacement: services }]
+
+  # Inventory: /metrics en su puerto HTTP interno (8081); su API es gRPC con TLS.
+  - job_name: services-inventory
+    dns_sd_configs: [{ names: [inventory], type: A, port: 8081, refresh_interval: 15s }]
+    relabel_configs: [{ target_label: job, replacement: services }]
 
   - job_name: kong
     static_configs:

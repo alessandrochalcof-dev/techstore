@@ -8,7 +8,9 @@ services:
   # Identidad: Keycloak emite los tokens (OIDC). Kong solo expone el perfil del usuario
   # autenticado (userinfo); el login y el registro ocurren en las páginas de Keycloak.
   - name: keycloak-userinfo
-    url: http://keycloak:8080/realms/${KEYCLOAK_REALM}/protocol/openid-connect/userinfo
+    url: https://keycloak:8443/realms/${KEYCLOAK_REALM}/protocol/openid-connect/userinfo
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 15000
     routes:
@@ -27,7 +29,9 @@ services:
               uri_param_names: []
 
   - name: catalog-service
-    url: http://catalog:8080
+    url: https://catalog:8080
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 15000
     routes:
@@ -50,7 +54,9 @@ services:
               uri_param_names: []
 
   - name: order-service
-    url: http://order:3000
+    url: https://order:3000
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 15000
     routes:
@@ -67,7 +73,9 @@ services:
 
   # SSE: sin buffering de respuesta y con timeouts largos para que Kong no corte el stream.
   - name: notification-service
-    url: http://notification:3000
+    url: https://notification:3000
+    tls_verify: true
+    ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
     connect_timeout: 5000
     read_timeout: 3600000
     write_timeout: 3600000
@@ -88,7 +96,9 @@ services:
   # Demostración gRPC: Kong proxifica HTTP/2 (puerto 9080) hacia Inventory. Solo se expone
   # CheckStock (lectura); Reserve/Release quedan internos, los usa la saga por eventos.
   - name: inventory-grpc
-    url: grpc://inventory:50051
+    # gRPC con TLS. Kong no admite tls_verify en grpcs: la verificación (CA local + nombre)
+    # la hacen las directivas grpc_ssl_* de nginx (KONG_NGINX_PROXY_GRPC_SSL_* en el compose).
+    url: grpcs://inventory:50051
     routes:
       - name: inventory-check-stock
         protocols: [grpc]
@@ -105,6 +115,12 @@ services:
 
 # El plugin jwt busca el consumer por el claim `iss` y verifica la firma RS256 con la clave
 # pública del realm, que el entrypoint descarga de Keycloak al arrancar (Kong OSS no lee JWKS).
+# CA de desarrollo (infra/certs/ca.crt, la inyecta el entrypoint): Kong valida con ella el
+# certificado HTTPS de cada servicio (tls_verify) además del nombre del host.
+ca_certificates:
+  - id: 8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b
+    cert: "${TECHSTORE_CA_PEM}"
+
 consumers:
   - username: keycloak-techstore
     jwt_secrets:

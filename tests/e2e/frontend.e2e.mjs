@@ -3,13 +3,13 @@
 // Comprueba registro, login, navegación del catálogo y el fallback cuando el remote se apaga.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 import { loginInBrowser, registerInBrowser } from './keycloak.mjs';
 import { compose, waitHealthy } from './stack.mjs';
 
-const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
-const REMOTE = process.env.E2E_MFE_CATALOG_URL ?? 'http://localhost:3001';
-const CART = process.env.E2E_MFE_CART_URL ?? 'http://localhost:3002';
+const SHELL = process.env.E2E_SHELL_URL ?? 'https://localhost';
+const REMOTE = process.env.E2E_MFE_CATALOG_URL ?? 'https://localhost/mfe/catalog';
+const CART = process.env.E2E_MFE_CART_URL ?? 'https://localhost/mfe/cart';
 describe('Frontend: Shell + mfe-catalog', () => {
   let browser;
   let page;
@@ -17,7 +17,7 @@ describe('Frontend: Shell + mfe-catalog', () => {
   const password = 'Secreta123!';
 
   before(async () => {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     page = await browser.newPage();
   });
 

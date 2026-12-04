@@ -1,13 +1,16 @@
 // Utilidades compartidas por las pruebas e2e: elegir un producto con stock suficiente para que
 // las compras repetidas de las pruebas no agoten siempre el mismo artículo.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import { keycloakToken } from './keycloak.mjs';
 
 const require = createRequire(import.meta.url);
-const API = process.env.E2E_API_URL ?? 'http://localhost:8000/api';
-const GRPC = process.env.E2E_GRPC_ADDR ?? 'localhost:9080';
+const API = process.env.E2E_API_URL ?? 'https://localhost/api';
+const GRPC = process.env.E2E_GRPC_ADDR ?? 'localhost:443';
+const CA_FILE = fileURLToPath(new URL('../../infra/certs/ca.crt', import.meta.url));
 
 /** Metadatos gRPC con el token de Keycloak (Kong e Inventory lo exigen). */
 export async function authMetadata() {
@@ -24,7 +27,8 @@ export function inventoryClient() {
     defaults: true,
   });
   const Ctor = grpc.loadPackageDefinition(def).techstore.inventory.v1.InventoryService;
-  return new Ctor(GRPC, grpc.credentials.createInsecure());
+  // Kong sirve gRPC con TLS: se valida con la CA local (infra/certs/ca.crt).
+  return new Ctor(GRPC, grpc.credentials.createSsl(readFileSync(CA_FILE)));
 }
 
 /**

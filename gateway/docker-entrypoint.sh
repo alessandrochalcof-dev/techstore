@@ -5,31 +5,47 @@
 # Si Keycloak rota la clave del realm hay que reiniciar Kong (ver docs/decisiones.md).
 set -eu
 
-for var in KEYCLOAK_INTERNAL_URL KEYCLOAK_REALM KEYCLOAK_ISSUER CORS_ORIGINS \
+for var in KEYCLOAK_INTERNAL_HOST KEYCLOAK_INTERNAL_PORT KEYCLOAK_REALM KEYCLOAK_ISSUER CORS_ORIGINS \
   AUTH_RATE_LIMIT_PER_MINUTE GLOBAL_RATE_LIMIT_PER_MINUTE; do
   eval "value=\${$var:-}"
   [ -n "$value" ] || { echo "{\"level\":\"error\",\"message\":\"Falta $var\"}" >&2; exit 1; }
 done
+CA_FILE=/etc/techstore/tls/ca.crt
 
-# GET /realms/<realm> devuelve `public_key` (SubjectPublicKeyInfo en base64) de la clave RS256
-# activa. Se reintenta mientras Keycloak arranca. El PEM queda con "\n" escapados para ir en
-# una cadena YAML entre comillas dobles.
-KEYCLOAK_PUBLIC_KEY_PEM="$(perl -MHTTP::Tiny -MJSON::PP -e '
-  my $url = "$ENV{KEYCLOAK_INTERNAL_URL}/realms/$ENV{KEYCLOAK_REALM}";
-  for my $try (1 .. 60) {
-    my $r = HTTP::Tiny->new(timeout => 5)->get($url);
-    if ($r->{success}) {
-      my $key = decode_json($r->{content})->{public_key} or die "sin public_key en $url\n";
-      my @lines = ($key =~ /(.{1,64})/g);
-      print join("\\n", "-----BEGIN PUBLIC KEY-----", @lines, "-----END PUBLIC KEY-----");
-      exit 0;
-    }
-    print STDERR "{\"level\":\"warn\",\"message\":\"esperando a Keycloak ($try): $r->{status}\"}\n";
-    sleep 2;
-  }
-  die "no se pudo obtener la clave pública de $url\n";
-')"
+# GET /realms/<realm> por HTTPS devuelve `public_key` (SubjectPublicKeyInfo en base64) de la
+# clave RS256 activa. La imagen de Kong no trae cliente HTTPS para scripts: se usa openssl
+# s_client validando la CA local y el nombre del host (HTTP/1.0: respuesta sin chunked).
+# Se reintenta mientras Keycloak arranca. El PEM queda con "\n" escapados para ir en una
+# cadena YAML entre comillas dobles.
+fetch_realm() {
+  printf 'GET /realms/%s HTTP/1.0\r\nHost: %s\r\n\r\n' "$KEYCLOAK_REALM" "$KEYCLOAK_INTERNAL_HOST" |
+    openssl s_client -quiet -connect "$KEYCLOAK_INTERNAL_HOST:$KEYCLOAK_INTERNAL_PORT" \
+      -servername "$KEYCLOAK_INTERNAL_HOST" -verify_hostname "$KEYCLOAK_INTERNAL_HOST" \
+      -CAfile "$CA_FILE" -verify_return_error 2>/dev/null
+}
+KEYCLOAK_PUBLIC_KEY_PEM=""
+try=0
+while [ -z "$KEYCLOAK_PUBLIC_KEY_PEM" ]; do
+  try=$((try + 1))
+  KEYCLOAK_PUBLIC_KEY_PEM="$(fetch_realm | perl -MJSON::PP -0777 -ne '
+    my ($head, $body) = split /\r\n\r\n/, $_, 2;
+    exit 0 unless defined $head && $head =~ m{^HTTP/\S+ 200};
+    my $key = decode_json($body)->{public_key} or exit 0;
+    my @lines = ($key =~ /(.{1,64})/g);
+    print join("\\n", "-----BEGIN PUBLIC KEY-----", @lines, "-----END PUBLIC KEY-----");
+  ' || true)"
+  if [ -z "$KEYCLOAK_PUBLIC_KEY_PEM" ]; then
+    [ "$try" -lt 60 ] || { echo '{"level":"error","message":"no se pudo obtener la clave pública del realm"}' >&2; exit 1; }
+    echo "{\"level\":\"warn\",\"message\":\"esperando a Keycloak por HTTPS ($try)\"}" >&2
+    sleep 2
+  fi
+done
 export KEYCLOAK_PUBLIC_KEY_PEM
+
+# CA local (make certs) con la que Kong valida el certificado HTTPS de cada servicio; con "\n"
+# escapados para la cadena YAML.
+TECHSTORE_CA_PEM="$(perl -0pe 's/\s+\z//; s/\n/\\n/g' "$CA_FILE")"
+export TECHSTORE_CA_PEM
 echo '{"level":"info","message":"clave pública RS256 del realm cargada desde Keycloak"}'
 
 perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : die "Variable no definida: $1\n"/ge' \

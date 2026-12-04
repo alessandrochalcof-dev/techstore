@@ -1,0 +1,136 @@
+# WAF de TechStore (nginx + ModSecurity v3 + OWASP CRS): ÚNICO punto de entrada público.
+# - 80  → 301 a HTTPS.
+# - 443 → TLS del navegador (certificado `waf`) y, bajo el mismo origen:
+#     /                      Shell (host de Module Federation)
+#     /mfe/{catalog,cart,orders}/  remotes
+#     /api/                  Kong (REST y SSE)
+#     /techstore.inventory.v1.InventoryService/  Kong (gRPC de demostración)
+# Todos los upstreams van por TLS validando la CA local y el nombre del servicio.
+# ModSecurity se activa a nivel http (conf.d/modsecurity.conf de la imagen); sus exclusiones y
+# reglas propias están en infra/waf/rules/.
+
+server_tokens off;
+more_set_headers 'Server: techstore-waf';
+
+# Límite de cuerpo en nginx (1 MiB); ModSecurity aplica el mismo límite (regla 1000100).
+client_max_body_size 1m;
+
+# Upstreams por TLS: CA local, nombre verificado y SNI.
+proxy_ssl_trusted_certificate /etc/techstore/tls/ca.crt;
+proxy_ssl_verify on;
+proxy_ssl_verify_depth 2;
+proxy_ssl_server_name on;
+proxy_ssl_protocols TLSv1.2 TLSv1.3;
+grpc_ssl_trusted_certificate /etc/techstore/tls/ca.crt;
+grpc_ssl_verify on;
+grpc_ssl_verify_depth 2;
+grpc_ssl_server_name on;
+grpc_ssl_protocols TLSv1.2 TLSv1.3;
+
+# Los upstreams van en variables: se resuelven en cada petición con el `resolver` que la
+# imagen configura (DNS de Docker), así un contenedor recreado no deja una IP vieja. Si un
+# remote está caído su nombre no resuelve: se responde 502 rápido (el Shell muestra el fallback).
+resolver_timeout 3s;
+
+server {
+    listen ${PORT} default_server;
+    server_name _;
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen ${SSL_PORT} ssl;
+    http2 on;
+    server_name _;
+
+    ssl_certificate /etc/techstore/tls/server.crt;
+    ssl_certificate_key /etc/techstore/tls/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:WAF:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # Cabeceras de seguridad para todas las respuestas (incluidas las de Kong y los errores).
+    # CSP compatible con Module Federation: los remotes y sus chunks son del mismo origen
+    # ('self'); los estilos los inyecta style-loader (<style>), de ahí 'unsafe-inline' solo en
+    # style-src. Keycloak (otro origen) recibe las peticiones OIDC y el iframe de renovación.
+    more_set_headers 'Strict-Transport-Security: max-age=31536000; includeSubDomains';
+    more_set_headers "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://placehold.co; connect-src 'self' ${KEYCLOAK_PUBLIC_URL}; frame-src 'self' ${KEYCLOAK_PUBLIC_URL}; frame-ancestors 'self'; form-action 'self' ${KEYCLOAK_PUBLIC_URL}; base-uri 'self'; object-src 'none'";
+    more_set_headers 'X-Content-Type-Options: nosniff';
+    more_set_headers 'X-Frame-Options: SAMEORIGIN';
+    more_set_headers 'Referrer-Policy: strict-origin-when-cross-origin';
+    more_set_headers 'Permissions-Policy: camera=(), microphone=(), geolocation=()';
+
+    # Red interna: conectar a un upstream tarda milisegundos. Si un contenedor se detuvo y su IP
+    # sigue en la caché DNS, se falla en 3 s (502) en vez de esperar 60 s (valor por defecto).
+    proxy_connect_timeout 3s;
+    grpc_connect_timeout 3s;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+
+    location = /health {
+        access_log off;
+        default_type application/json;
+        return 200 '{"status":"ok"}';
+    }
+
+    # API (REST) → Kong por HTTPS.
+    location /api/ {
+        set $kong https://kong:8000;
+        proxy_ssl_name kong;
+        proxy_pass $kong;
+    }
+
+    # SSE: sin buffering y con timeouts largos para que el stream no se corte.
+    location = /api/notifications/stream {
+        set $kong https://kong:8000;
+        proxy_ssl_name kong;
+        proxy_pass $kong;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_set_header Connection '';
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+
+    # gRPC de demostración (CheckStock) → Kong por grpcs.
+    location /techstore.inventory.v1.InventoryService/ {
+        set $kong_grpc grpcs://kong:9080;
+        grpc_ssl_name kong;
+        grpc_pass $kong_grpc;
+    }
+
+    # Remotes de Module Federation bajo el mismo origen (se quita el prefijo).
+    location /mfe/catalog/ {
+        set $up https://mfe-catalog:8443;
+        proxy_ssl_name mfe-catalog;
+        rewrite ^/mfe/catalog/(.*)$ /$1 break;
+        proxy_pass $up;
+    }
+    location /mfe/cart/ {
+        set $up https://mfe-cart:8443;
+        proxy_ssl_name mfe-cart;
+        rewrite ^/mfe/cart/(.*)$ /$1 break;
+        proxy_pass $up;
+    }
+    location /mfe/orders/ {
+        set $up https://mfe-orders:8443;
+        proxy_ssl_name mfe-orders;
+        rewrite ^/mfe/orders/(.*)$ /$1 break;
+        proxy_pass $up;
+    }
+
+    # Shell (host): todo lo demás, incluidas las rutas del cliente (/catalog, /auth/callback…).
+    location / {
+        set $up https://shell:8443;
+        proxy_ssl_name shell;
+        proxy_pass $up;
+    }
+}

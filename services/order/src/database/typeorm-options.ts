@@ -14,6 +14,7 @@ export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
     username: db.user,
     password: db.password,
     database: db.name,
+    ssl: db.ssl ?? false,
     entities: [Order, OrderItem, OutboxEvent, ProcessedEvent],
     migrations: [
       CreateOrders1733356800000,

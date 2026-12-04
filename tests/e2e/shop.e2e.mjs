@@ -3,13 +3,13 @@
 // Catálogo → Carrito solo por CustomEvent, checkout validado, pedido en vivo por SSE.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 import { registerInBrowser } from './keycloak.mjs';
 import { compose, waitHealthy } from './stack.mjs';
 import { productInStock } from './stock.mjs';
 
-const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
-const ORDERS_REMOTE = process.env.E2E_MFE_ORDERS_URL ?? 'http://localhost:3003';
+const SHELL = process.env.E2E_SHELL_URL ?? 'https://localhost';
+const ORDERS_REMOTE = process.env.E2E_MFE_ORDERS_URL ?? 'https://localhost/mfe/orders';
 const EMAIL = `comprador-${Date.now()}@techstore.dev`;
 const PASSWORD = 'Compra-E2E-2026';
 const MFE_EVENTS = ['cart:item-added', 'cart:updated', 'cart:cleared', 'order:created'];
@@ -77,7 +77,7 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
 
   before(async () => {
     product = await productInStock({ min: 2 });
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     page = await browser.newPage();
     // Registra los CustomEvent entre MFEs para comprobar que son la vía de comunicación.
     await page.addInitScript((names) => {

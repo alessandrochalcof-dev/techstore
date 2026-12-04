@@ -9,3 +9,4 @@ export * from './messaging/outbox.publisher';
 export * from './observability/metrics';
 export * from './observability/metrics.module';
 export * from './observability/trace-context';
+export * from './tls';

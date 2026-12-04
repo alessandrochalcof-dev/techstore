@@ -2,8 +2,8 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const COMPOSE = ['compose', '--env-file', '.env', '-f', 'infra/docker-compose.yml'];
+export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+export const COMPOSE = ['compose', '--env-file', '.env', '-f', 'infra/docker-compose.yml'];
 
 export const compose = (...args) =>
   execFileSync('docker', [...COMPOSE, ...args], { cwd: ROOT, stdio: 'pipe' });
@@ -12,7 +12,7 @@ export const compose = (...args) =>
 export async function waitHealthy(url, up, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const ok = await fetch(`${url}/health`).then(
+    const ok = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) }).then(
       (r) => r.ok,
       () => false,
     );

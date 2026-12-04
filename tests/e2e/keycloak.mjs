@@ -1,6 +1,6 @@
 // Tokens reales de Keycloak para las pruebas automáticas. Usa el cliente confidencial
 // `techstore-tests` con password grant: SOLO pruebas (el Shell usa Authorization Code + PKCE).
-const KEYCLOAK = process.env.KEYCLOAK_PUBLIC_URL ?? 'http://localhost:8180';
+const KEYCLOAK = process.env.KEYCLOAK_PUBLIC_URL ?? 'https://localhost:8180';
 const REALM = process.env.KEYCLOAK_REALM ?? 'techstore';
 
 export const CUSTOMER = {
@@ -12,14 +12,17 @@ export const ADMIN = {
   password: process.env.ADMIN_PASSWORD ?? 'change_me_admin',
 };
 
-/** Access token RS256 del realm para un usuario existente. */
-export async function keycloakToken({ email, password } = CUSTOMER) {
+/**
+ * Access token RS256 del realm para un usuario existente. `techstore-tests-expiry` emite tokens
+ * que caducan a los 2 s (prueba de token expirado con firma válida).
+ */
+export async function keycloakToken({ email, password } = CUSTOMER, clientId = 'techstore-tests') {
   const res = await fetch(`${KEYCLOAK}/realms/${REALM}/protocol/openid-connect/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'password',
-      client_id: 'techstore-tests',
+      client_id: clientId,
       client_secret: process.env.KEYCLOAK_TESTS_CLIENT_SECRET ?? 'change_me_tests_client_secret',
       username: email,
       password,

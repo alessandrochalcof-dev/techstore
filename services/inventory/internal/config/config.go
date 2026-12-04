@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -11,8 +12,11 @@ import (
 )
 
 type Config struct {
-	GRPCPort    string
-	HTTPPort    string
+	GRPCPort string
+	HTTPPort string
+	// Certificado y llave TLS del servidor gRPC (obligatorios: gRPC nunca va en claro).
+	GRPCTLSCert string
+	GRPCTLSKey  string
 	DatabaseURL string
 	AMQPURL     string
 	Exchange    string
@@ -25,12 +29,17 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{
-		GRPCPort:   getenv("GRPC_PORT", "50051"),
-		HTTPPort:   getenv("HTTP_PORT", "8081"),
-		AMQPURL:    os.Getenv("AMQP_URL"),
-		Exchange:   getenv("RABBITMQ_EXCHANGE", "techstore.events"),
-		CatalogURL: getenv("CATALOG_URL", "http://catalog:8080"),
-		LogLevel:   getenv("LOG_LEVEL", "info"),
+		GRPCPort:    getenv("GRPC_PORT", "50051"),
+		HTTPPort:    getenv("HTTP_PORT", "8081"),
+		GRPCTLSCert: os.Getenv("GRPC_TLS_CERT"),
+		GRPCTLSKey:  os.Getenv("GRPC_TLS_KEY"),
+		AMQPURL:     os.Getenv("AMQP_URL"),
+		Exchange:    getenv("RABBITMQ_EXCHANGE", "techstore.events"),
+		CatalogURL:  getenv("CATALOG_URL", "http://catalog:8080"),
+		LogLevel:    getenv("LOG_LEVEL", "info"),
+	}
+	if c.GRPCTLSCert == "" || c.GRPCTLSKey == "" {
+		return c, fmt.Errorf("faltan GRPC_TLS_CERT y GRPC_TLS_KEY (gRPC solo con TLS)")
 	}
 	delays, err := parseDelays(getenv("RETRY_DELAYS", "1s,5s,25s"))
 	if err != nil {
@@ -44,7 +53,9 @@ func Load() (Config, error) {
 		if host == "" || user == "" || pass == "" || name == "" {
 			return c, fmt.Errorf("faltan DATABASE_URL o DB_HOST/DB_USER/DB_PASSWORD/DB_NAME")
 		}
-		c.DatabaseURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, pass, host, getenv("DB_PORT", "5432"), name)
+		if c.DatabaseURL, err = postgresURL(user, pass, host, getenv("DB_PORT", "5432"), name); err != nil {
+			return c, err
+		}
 	}
 	if c.AMQPURL == "" {
 		return c, fmt.Errorf("falta AMQP_URL")
@@ -73,4 +84,24 @@ func getenv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// postgresURL arma la URL de pgx con TLS: DB_SSLMODE (verify-full por defecto; disable solo
+// en pruebas) y DB_SSLROOTCERT, la CA con la que se valida el certificado y el nombre del host.
+func postgresURL(user, pass, host, port, name string) (string, error) {
+	mode := getenv("DB_SSLMODE", "verify-full")
+	q := url.Values{"sslmode": {mode}}
+	switch mode {
+	case "disable":
+	case "verify-full":
+		ca := os.Getenv("DB_SSLROOTCERT")
+		if ca == "" {
+			return "", fmt.Errorf("falta DB_SSLROOTCERT (CA de PostgreSQL) con DB_SSLMODE=verify-full")
+		}
+		q.Set("sslrootcert", ca)
+	default:
+		return "", fmt.Errorf("DB_SSLMODE inválido: %q (usa verify-full o disable)", mode)
+	}
+	u := url.URL{Scheme: "postgres", User: url.UserPassword(user, pass), Host: host + ":" + port, Path: "/" + name, RawQuery: q.Encode()}
+	return u.String(), nil
 }

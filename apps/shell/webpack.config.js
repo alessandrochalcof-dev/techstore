@@ -1,15 +1,16 @@
-// Shell (host de Module Federation). Las URLs se fijan en build: API_URL apunta solo a Kong.
+// Shell (host de Module Federation). Las URLs se fijan en build; todo va por el WAF (mismo origen).
 const path = require('node:path');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { DefinePlugin, container } = require('webpack');
 const deps = require('./package.json').dependencies;
 
-const API_URL = process.env.API_URL ?? 'http://localhost:8000/api';
+const API_URL = process.env.API_URL ?? 'https://localhost/api';
 const KEYCLOAK_REALM_URL =
-  process.env.KEYCLOAK_REALM_URL ?? 'http://localhost:8180/realms/techstore';
-const MFE_CATALOG_URL = process.env.MFE_CATALOG_URL ?? 'http://localhost:3001';
-const MFE_CART_URL = process.env.MFE_CART_URL ?? 'http://localhost:3002';
-const MFE_ORDERS_URL = process.env.MFE_ORDERS_URL ?? 'http://localhost:3003';
+  process.env.KEYCLOAK_REALM_URL ?? 'https://localhost:8180/realms/techstore';
+// Remotes bajo el mismo origen (WAF): sin contenido mixto ni CORS.
+const MFE_CATALOG_URL = process.env.MFE_CATALOG_URL ?? 'https://localhost/mfe/catalog';
+const MFE_CART_URL = process.env.MFE_CART_URL ?? 'https://localhost/mfe/cart';
+const MFE_ORDERS_URL = process.env.MFE_ORDERS_URL ?? 'https://localhost/mfe/orders';
 const singleton = (name) => ({ singleton: true, requiredVersion: deps[name] });
 
 module.exports = (_env, argv) => ({
