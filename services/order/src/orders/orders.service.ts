@@ -6,11 +6,12 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { PaymentTestTokens } from '@techstore/contracts';
 import { randomUUID } from 'node:crypto';
 import { CatalogClient, CatalogUnavailableError } from '../clients/catalog.client';
 import { InventoryClient, StockItem } from '../clients/inventory.client';
 import { CreateOrderDto, OrderResponseDto } from './dto/order.dto';
-import { orderCancelledEvent, orderCreatedEvent } from './events';
+import { orderCancelledEvent, orderConfirmedEvent, orderCreatedEvent } from './events';
 import { Order, OrderItem, OrderStatus } from './order.entity';
 import { OrdersRepository } from './orders.repository';
 
@@ -90,7 +91,10 @@ export class OrdersService {
     });
     order.totalCents = order.items.reduce((sum, i) => sum + i.quantity * i.unitPriceCents, 0);
 
-    const saved = await this.repo.createWithEvent(order, orderCreatedEvent(order, correlationId));
+    const saved = await this.repo.createWithEvent(
+      order,
+      orderCreatedEvent(order, dto.paymentToken ?? PaymentTestTokens.Approve, correlationId),
+    );
     this.logger.log({ message: 'pedido creado', orderId: saved.id, correlationId });
     return OrderResponseDto.from(saved);
   }
@@ -105,35 +109,43 @@ export class OrdersService {
     return OrderResponseDto.from(order);
   }
 
+  /** payment.approved: PENDING → CONFIRMED y emite order.confirmed. Idempotente por eventId. */
+  confirm(eventId: string, orderId: string, correlationId: string): Promise<boolean> {
+    return this.repo.transitionOnce(eventId, 'payment.approved', orderId, (order) => {
+      if (order.status !== OrderStatus.Pending) {
+        this.logger.warn({ message: 'payment.approved ignorado', orderId, status: order.status });
+        return null;
+      }
+      this.logger.log({ message: 'pedido confirmado', orderId, correlationId });
+      return {
+        status: OrderStatus.Confirmed,
+        event: orderConfirmedEvent(orderId, order.userId, correlationId),
+      };
+    });
+  }
+
   /**
-   * stock.failed: el pedido PENDING pasa a CANCELLED y se emite order.cancelled (vía outbox).
+   * stock.failed / payment.failed: PENDING → CANCELLED y emite order.cancelled (compensación).
    * Idempotente por eventId. Devuelve false si el evento ya se había procesado.
    */
-  async cancelForStockFailure(
+  cancel(
     eventId: string,
+    routingKey: string,
     orderId: string,
     reason: string,
     correlationId: string,
   ): Promise<boolean> {
-    return this.repo.processOnce(eventId, 'stock.failed', async (em) => {
-      const order = await this.repo.lockOrder(em, orderId);
-      if (!order) throw new OrderNotFoundError(orderId);
+    return this.repo.transitionOnce(eventId, routingKey, orderId, (order) => {
       if (order.status !== OrderStatus.Pending) {
-        this.logger.warn({ message: 'stock.failed ignorado', orderId, status: order.status });
-        return;
+        this.logger.warn({ message: `${routingKey} ignorado`, orderId, status: order.status });
+        return null;
       }
-      await this.repo.setStatus(em, orderId, OrderStatus.Cancelled, reason);
-      await this.repo.addToOutbox(
-        em,
-        orderCancelledEvent(orderId, order.userId, reason, correlationId),
-      );
-      this.logger.log({ message: 'pedido cancelado por falta de stock', orderId, correlationId });
+      this.logger.log({ message: 'pedido cancelado', orderId, reason, routingKey, correlationId });
+      return {
+        status: OrderStatus.Cancelled,
+        reason,
+        event: orderCancelledEvent(orderId, order.userId, reason, correlationId),
+      };
     });
-  }
-}
-
-export class OrderNotFoundError extends Error {
-  constructor(orderId: string) {
-    super(`Pedido ${orderId} no encontrado`);
   }
 }

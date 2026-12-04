@@ -6,9 +6,10 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { DataSource, IsNull } from 'typeorm';
-import { AppConfig, CONFIG } from '../config';
-import { EventEnvelope, RabbitMqService } from '../messaging/rabbitmq.service';
+import { MESSAGING_OPTIONS, MessagingOptions } from '../options';
+import { EventEnvelope } from './envelope';
 import { OutboxEvent } from './outbox.entity';
+import { RabbitMqService } from './rabbitmq.service';
 
 /**
  * Relay del patrón Outbox: lee eventos no publicados (FOR UPDATE SKIP LOCKED, seguro con varias
@@ -24,11 +25,16 @@ export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy 
   constructor(
     private readonly dataSource: DataSource,
     private readonly bus: RabbitMqService,
-    @Inject(CONFIG) private readonly config: AppConfig,
+    @Inject(MESSAGING_OPTIONS) private readonly options: MessagingOptions,
   ) {}
 
+  private get outbox() {
+    if (!this.options.outbox) throw new Error('OutboxPublisher requiere options.outbox');
+    return this.options.outbox;
+  }
+
   onApplicationBootstrap() {
-    this.timer = setInterval(() => void this.tick(), this.config.outbox.pollMs);
+    this.timer = setInterval(() => void this.tick(), this.outbox.pollMs);
   }
 
   onModuleDestroy() {
@@ -53,7 +59,7 @@ export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy 
       const batch = await em.find(OutboxEvent, {
         where: { publishedAt: IsNull() },
         order: { createdAt: 'ASC' },
-        take: this.config.outbox.batchSize,
+        take: this.outbox.batchSize,
         lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' },
       });
       let published = 0;

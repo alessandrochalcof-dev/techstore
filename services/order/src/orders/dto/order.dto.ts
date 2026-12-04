@@ -1,10 +1,12 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsInt,
+  IsOptional,
+  Matches,
   IsUUID,
   Max,
   Min,
@@ -32,6 +34,18 @@ export class CreateOrderDto {
   @ValidateNested({ each: true })
   @Type(() => CreateOrderItemDto)
   items: CreateOrderItemDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'Token de pago de prueba (simulado). tok_visa aprueba; tok_chargeDeclined y tok_insufficientFunds rechazan.',
+    example: 'tok_visa',
+    default: 'tok_visa',
+  })
+  @IsOptional()
+  @Matches(/^tok_[A-Za-z0-9_]{1,40}$/, {
+    message: 'paymentToken debe ser un token de prueba tok_*',
+  })
+  paymentToken?: string;
 }
 
 export class OrderItemResponseDto {

@@ -8,7 +8,7 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import { AuthenticatedRequest, JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { AuthenticatedRequest, JwtAuthGuard } from '@techstore/nest-common';
 import { CreateOrderDto, OrderResponseDto } from './dto/order.dto';
 import { OrdersService } from './orders.service';
 

@@ -1,21 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { DynamicModule, Module, Provider } from '@nestjs/common';
-import { JwtModule } from '@nestjs/jwt';
 import { TerminusModule } from '@nestjs/terminus';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { JwtGuardModule, MessagingModule } from '@techstore/nest-common';
 import { LoggerModule } from 'nestjs-pino';
-import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { CatalogClient } from './clients/catalog.client';
 import { InventoryClient } from './clients/inventory.client';
 import { AppConfig, CONFIG, loadConfig } from './config';
 import { typeOrmOptions } from './database/typeorm-options';
 import { HealthController } from './health/health.controller';
-import { RabbitMqService } from './messaging/rabbitmq.service';
 import { OrdersController } from './orders/orders.controller';
 import { OrdersRepository } from './orders/orders.repository';
 import { OrdersService } from './orders/orders.service';
-import { StockFailedConsumer } from './orders/stock-failed.consumer';
-import { OutboxPublisher } from './outbox/outbox.publisher';
+import { SagaConsumer } from './orders/saga.consumer';
 
 export const CORRELATION_HEADER = 'x-correlation-id';
 
@@ -42,20 +39,18 @@ export class AppModule {
           },
         }),
         TypeOrmModule.forRoot(typeOrmOptions(config.db)),
-        JwtModule.register({}),
+        MessagingModule.forRoot(config.messaging),
+        JwtGuardModule.forRoot(config.jwt),
         TerminusModule,
       ],
       controllers: [OrdersController, HealthController],
       providers: [
         { provide: CONFIG, useValue: config },
-        JwtAuthGuard,
-        RabbitMqService,
         CatalogClient,
         InventoryClient,
         OrdersRepository,
         OrdersService,
-        StockFailedConsumer,
-        OutboxPublisher,
+        SagaConsumer,
         ...overrides,
       ],
     };

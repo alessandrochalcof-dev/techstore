@@ -15,12 +15,27 @@ export const RoutingKeys = {
 export type RoutingKey = (typeof RoutingKeys)[keyof typeof RoutingKeys];
 
 const orderId = z.string().uuid();
+
+/** Tokens de prueba al estilo de las pasarelas: nunca se manejan números de tarjeta reales. */
+export const PaymentTestTokens = {
+  Approve: 'tok_visa',
+  Declined: 'tok_chargeDeclined',
+  InsufficientFunds: 'tok_insufficientFunds',
+} as const;
+export const paymentTokenSchema = z.string().regex(/^tok_[A-Za-z0-9_]{1,40}$/);
 const userId = z.string().uuid();
 
 export const OrderCreatedV1 = envelopeSchema(
   RoutingKeys.OrderCreated,
   1,
-  z.object({ orderId, userId, items: z.array(orderItemSchema).min(1), total: moneySchema }),
+  z.object({
+    orderId,
+    userId,
+    items: z.array(orderItemSchema).min(1),
+    total: moneySchema,
+    /** Token de pago de prueba (campo aditivo y opcional: compatible con v1). */
+    paymentToken: paymentTokenSchema.optional(),
+  }),
 );
 export const StockReservedV1 = envelopeSchema(
   RoutingKeys.StockReserved,

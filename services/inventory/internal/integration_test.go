@@ -130,11 +130,21 @@ func TestInventoryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bus.Close() })
-	if err := bus.DeclareQueue(events.OrderCreatedQueue, events.OrderCreated); err != nil {
-		t.Fatal(err)
-	}
-	if err := bus.Consume(ctx, events.OrderCreatedQueue, 5, events.NewOrderCreatedHandler(db, bus, log).Handle); err != nil {
-		t.Fatal(err)
+	payments := events.NewPaymentHandlers(store, log)
+	for _, c := range []struct {
+		queue, key string
+		h          events.Handler
+	}{
+		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log).Handle},
+		{events.PaymentApprovedQueue, events.PaymentApproved, payments.Approved},
+		{events.PaymentFailedQueue, events.PaymentFailed, payments.Failed},
+	} {
+		if err := bus.DeclareQueue(c.queue, c.key); err != nil {
+			t.Fatal(err)
+		}
+		if err := bus.Consume(ctx, c.queue, 5, c.h); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Cola de observación: recibe todos los stock.*
@@ -208,6 +218,59 @@ func TestInventoryIntegration(t *testing.T) {
 		if a, r := stockOf(phone); a != 1 || r != 0 {
 			t.Fatalf("el stock no debe cambiar: available=%d reserved=%d", a, r)
 		}
+	})
+
+	waitStock := func(id string, wantAvail, wantReserved int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if a, r := stockOf(id); a == wantAvail && r == wantReserved {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		a, r := stockOf(id)
+		t.Fatalf("stock de %s: available=%d reserved=%d, se esperaba %d/%d", id, a, r, wantAvail, wantReserved)
+	}
+	paymentEvent := func(eventType, orderID string) []byte {
+		e, _ := events.NewEnvelope(eventType, "it-corr", map[string]any{
+			"orderId": orderID, "userId": uuid.NewString(), "reason": "rechazado", "paymentId": uuid.NewString(), "amount": 1000})
+		b, _ := json.Marshal(e)
+		return b
+	}
+
+	t.Run("compensación: payment.failed libera el stock reservado (idempotente)", func(t *testing.T) {
+		product := uuid.NewString()
+		_, _ = store.InsertIfMissing(ctx, product, 10)
+		order := uuid.NewString()
+		_, body := orderCreated(order, product, 4)
+		publish(body, events.OrderCreated)
+		if e := next(); e.Type != events.StockReserved {
+			t.Fatalf("se esperaba stock.reserved: %+v", e)
+		}
+		waitStock(product, 6, 4)
+		failed := paymentEvent(events.PaymentFailed, order)
+		publish(failed, events.PaymentFailed)
+		publish(failed, events.PaymentFailed) // reentrega
+		waitStock(product, 10, 0)
+		time.Sleep(300 * time.Millisecond)
+		waitStock(product, 10, 0)
+	})
+
+	t.Run("payment.approved consolida la reserva", func(t *testing.T) {
+		product := uuid.NewString()
+		_, _ = store.InsertIfMissing(ctx, product, 10)
+		order := uuid.NewString()
+		_, body := orderCreated(order, product, 3)
+		publish(body, events.OrderCreated)
+		_ = next()
+		waitStock(product, 7, 3)
+		publish(paymentEvent(events.PaymentApproved, order), events.PaymentApproved)
+		waitStock(product, 7, 0)
+		// Un payment.failed posterior ya no puede liberar unidades vendidas.
+		publish(paymentEvent(events.PaymentFailed, order), events.PaymentFailed)
+		time.Sleep(300 * time.Millisecond)
+		waitStock(product, 7, 0)
 	})
 
 	t.Run("mensaje inválido → DLQ", func(t *testing.T) {

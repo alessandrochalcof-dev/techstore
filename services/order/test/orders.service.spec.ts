@@ -8,7 +8,7 @@ import { OrderCreatedV1 } from '@techstore/contracts';
 import { randomUUID } from 'node:crypto';
 import { CatalogClient, CatalogUnavailableError } from '../src/clients/catalog.client';
 import { InventoryClient } from '../src/clients/inventory.client';
-import { EventEnvelope } from '../src/messaging/rabbitmq.service';
+import { EventEnvelope } from '@techstore/nest-common';
 import { Order, OrderStatus } from '../src/orders/order.entity';
 import { OrdersRepository } from '../src/orders/orders.repository';
 import { OrdersService, mergeItems } from '../src/orders/orders.service';
@@ -40,6 +40,7 @@ function setup(opts: { available?: boolean; inventoryDown?: boolean; catalogDown
       Object.assign(args[0], { createdAt: new Date(), updatedAt: new Date() }),
     ),
     findOneForUser: jest.fn(async () => null),
+    transitionOnce: jest.fn(),
   };
   const service = new OrdersService(
     repo as unknown as OrdersRepository,
@@ -124,5 +125,52 @@ describe('OrdersService.create', () => {
   it('get devuelve 404 si el pedido no es del usuario', async () => {
     const { service } = setup();
     await expect(service.get(randomUUID(), user)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('OrdersService: transiciones de la saga', () => {
+  type Change = { status: OrderStatus; reason?: string; event: EventEnvelope } | null;
+  const pending = Object.assign(new Order(), {
+    id: randomUUID(),
+    userId: user,
+    status: OrderStatus.Pending,
+  });
+
+  function capture(order: Order) {
+    const ctx = setup();
+    let change: Change = null;
+    ctx.repo.transitionOnce.mockImplementation(
+      async (_e: string, _k: string, _id: string, fn: (o: Order) => Change) => {
+        change = fn(order);
+        return true;
+      },
+    );
+    return { ...ctx, change: () => change };
+  }
+
+  it('payment.approved confirma un pedido PENDING y emite order.confirmed', async () => {
+    const { service, change } = capture(pending);
+    await service.confirm(randomUUID(), pending.id, 'c1');
+    expect(change()).toMatchObject({
+      status: OrderStatus.Confirmed,
+      event: { type: 'order.confirmed', correlationId: 'c1', payload: { orderId: pending.id } },
+    });
+  });
+
+  it('payment.failed cancela con motivo y emite order.cancelled', async () => {
+    const { service, change } = capture(pending);
+    await service.cancel(randomUUID(), 'payment.failed', pending.id, 'Pago rechazado: x', 'c2');
+    expect(change()).toMatchObject({
+      status: OrderStatus.Cancelled,
+      reason: 'Pago rechazado: x',
+      event: { type: 'order.cancelled', payload: { reason: 'Pago rechazado: x' } },
+    });
+  });
+
+  it('no cambia pedidos que ya no están PENDING', async () => {
+    const confirmed = Object.assign(new Order(), { ...pending, status: OrderStatus.Confirmed });
+    const { service, change } = capture(confirmed);
+    await service.cancel(randomUUID(), 'payment.failed', confirmed.id, 'tarde', 'c3');
+    expect(change()).toBeNull();
   });
 });

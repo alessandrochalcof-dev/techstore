@@ -1,7 +1,8 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import amqp, { AmqpConnectionManager, ChannelWrapper } from 'amqp-connection-manager';
 import type { Channel, ConsumeMessage } from 'amqplib';
-import { AppConfig, CONFIG } from '../config';
+import { MESSAGING_OPTIONS, MessagingOptions } from '../options';
+import { EventEnvelope } from './envelope';
 import {
   HEADER_CORRELATION_ID,
   HEADER_LAST_ERROR,
@@ -12,15 +13,6 @@ import {
   retryCount,
   retryQueue,
 } from './retry';
-
-export interface EventEnvelope {
-  eventId: string;
-  type: string;
-  version: number;
-  occurredAt: string;
-  correlationId: string;
-  payload: unknown;
-}
 
 export type MessageHandler = (msg: ConsumeMessage) => Promise<void>;
 
@@ -35,15 +27,15 @@ export class RabbitMqService implements OnModuleDestroy {
   private readonly connection: AmqpConnectionManager;
   private readonly channel: ChannelWrapper;
 
-  constructor(@Inject(CONFIG) private readonly config: AppConfig) {
-    this.connection = amqp.connect([config.amqp.url]);
+  constructor(@Inject(MESSAGING_OPTIONS) private readonly options: MessagingOptions) {
+    this.connection = amqp.connect([options.url]);
     this.connection.on('disconnect', ({ err }) =>
       this.logger.warn(`RabbitMQ desconectado: ${err?.message ?? 'sin detalle'}`),
     );
     this.channel = this.connection.createChannel({
       json: false,
       confirm: true,
-      setup: (ch: Channel) => ch.assertExchange(config.amqp.exchange, 'topic', { durable: true }),
+      setup: (ch: Channel) => ch.assertExchange(options.exchange, 'topic', { durable: true }),
     });
   }
 
@@ -58,7 +50,7 @@ export class RabbitMqService implements OnModuleDestroy {
   /** Publica un sobre en el exchange topic; resuelve cuando el broker confirma. */
   async publishEvent(envelope: EventEnvelope): Promise<void> {
     await this.channel.publish(
-      this.config.amqp.exchange,
+      this.options.exchange,
       envelope.type,
       Buffer.from(JSON.stringify(envelope)),
       {
@@ -72,9 +64,9 @@ export class RabbitMqService implements OnModuleDestroy {
     );
   }
 
-  /** Declara la topología de la cola y empieza a consumir con reintentos y DLQ. */
+  /** Declara la cola durable (con reintentos y DLQ) y empieza a consumir. */
   async consume(queue: string, bindingKeys: string[], handler: MessageHandler): Promise<void> {
-    const { exchange, retryDelaysMs, prefetch } = this.config.amqp;
+    const { exchange, retryDelaysMs, prefetch } = this.options;
     await this.channel.addSetup(async (ch: Channel) => {
       await ch.assertQueue(dlq(queue), { durable: true });
       await ch.assertQueue(queue, {
@@ -99,6 +91,28 @@ export class RabbitMqService implements OnModuleDestroy {
     });
   }
 
+  /**
+   * Suscripción efímera: cola exclusiva y autoborrable por instancia (fan-out a cada réplica,
+   * p. ej. para SSE). Sin reintentos: si el handler falla, el mensaje se descarta con un log.
+   */
+  async subscribeEphemeral(bindingKeys: string[], handler: MessageHandler): Promise<void> {
+    const { exchange } = this.options;
+    await this.channel.addSetup(async (ch: Channel) => {
+      const { queue } = await ch.assertQueue('', { exclusive: true, autoDelete: true });
+      for (const key of bindingKeys) await ch.bindQueue(queue, exchange, key);
+      await ch.consume(
+        queue,
+        (msg) => {
+          if (!msg) return;
+          handler(msg).catch((err: Error) =>
+            this.logger.warn(`Fallo en suscripción efímera: ${err.message}`),
+          );
+        },
+        { noAck: true },
+      );
+    });
+  }
+
   private async handle(queue: string, msg: ConsumeMessage, handler: MessageHandler) {
     try {
       await handler(msg);
@@ -107,7 +121,7 @@ export class RabbitMqService implements OnModuleDestroy {
     } catch (err) {
       const headers = { ...(msg.properties.headers ?? {}) };
       const attempt = retryCount(headers) + 1;
-      const dest = nextDestination(queue, attempt, this.config.amqp.retryDelaysMs.length, err);
+      const dest = nextDestination(queue, attempt, this.options.retryDelaysMs.length, err);
       this.logger.warn({
         message: 'fallo procesando mensaje',
         queue,

@@ -51,7 +51,8 @@ services:
   auth:
     build:
       context: ..
-      dockerfile: services/auth/Dockerfile
+      dockerfile: infra/docker/nest-service.Dockerfile
+      args: { SERVICE: auth }
     environment:
       PORT: 3000
       DB_HOST: postgres
@@ -120,7 +121,8 @@ services:
   order:
     build:
       context: ..
-      dockerfile: services/order/Dockerfile
+      dockerfile: infra/docker/nest-service.Dockerfile
+      args: { SERVICE: order }
     restart: unless-stopped
     environment:
       PORT: 3000
@@ -142,6 +144,51 @@ services:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       inventory: { condition: service_healthy }
+    networks: [techstore]
+
+  payment:
+    build:
+      context: ..
+      dockerfile: infra/docker/nest-service.Dockerfile
+      args: { SERVICE: payment }
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:?}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: payments_db
+      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
+      RETRY_DELAYS_MS: ${PAYMENT_RETRY_DELAYS_MS:-1000,5000,25000}
+      OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
+      PAYMENT_MAX_AMOUNT_CENTS: ${PAYMENT_MAX_AMOUNT_CENTS:-500000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks: [techstore]
+
+  notification:
+    build:
+      context: ..
+      dockerfile: infra/docker/nest-service.Dockerfile
+      args: { SERVICE: notification }
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
+      RETRY_DELAYS_MS: ${NOTIFICATION_RETRY_DELAYS_MS:-1000,5000,25000}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
+      SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-15000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
     networks: [techstore]
 
   kong:
@@ -178,6 +225,8 @@ services:
       auth: { condition: service_healthy }
       catalog: { condition: service_healthy }
       order: { condition: service_healthy }
+      payment: { condition: service_healthy }
+      notification: { condition: service_healthy }
     networks: [techstore]
 
 volumes:

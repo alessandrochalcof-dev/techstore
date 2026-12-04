@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { EventEnvelope, addToOutbox, processOnce } from '@techstore/nest-common';
 import { DataSource, EntityManager } from 'typeorm';
-import { OutboxEvent, ProcessedEvent } from '../outbox/outbox.entity';
-import { EventEnvelope } from '../messaging/rabbitmq.service';
 import { Order, OrderStatus } from './order.entity';
 
 /** Acceso a datos de pedidos. Toda escritura que emite un evento lo guarda en el outbox en la misma transacción. */
@@ -12,7 +11,7 @@ export class OrdersRepository {
   async createWithEvent(order: Order, event: EventEnvelope): Promise<Order> {
     return this.dataSource.transaction(async (em) => {
       const saved = await em.save(Order, order);
-      await this.addToOutbox(em, event);
+      await addToOutbox(em, event);
       return saved;
     });
   }
@@ -32,49 +31,36 @@ export class OrdersRepository {
   }
 
   /**
-   * Procesa un evento entrante una sola vez: registra su eventId en processed_events y ejecuta
-   * `fn` en la misma transacción. Devuelve false si ya estaba procesado.
+   * Transición de estado disparada por un evento entrante, una sola vez por eventId.
+   * `fn` recibe el pedido bloqueado (FOR UPDATE) y devuelve el evento a emitir o null.
+   * Devuelve false si el evento ya se había procesado.
    */
-  async processOnce(
+  transitionOnce(
     eventId: string,
     routingKey: string,
-    fn: (em: EntityManager) => Promise<void>,
+    orderId: string,
+    fn: (order: Order) => { status: OrderStatus; reason?: string; event: EventEnvelope } | null,
   ): Promise<boolean> {
-    return this.dataSource.transaction(async (em) => {
-      const inserted = await em
-        .createQueryBuilder()
-        .insert()
-        .into(ProcessedEvent)
-        .values({ eventId, routingKey })
-        .orIgnore()
-        .returning(['event_id'])
-        .execute();
-      if (inserted.raw.length === 0) return false;
-      await fn(em);
-      return true;
+    return processOnce(this.dataSource, eventId, routingKey, async (em: EntityManager) => {
+      const order = await em.findOne(Order, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order) throw new OrderNotFoundError(orderId);
+      const change = fn(order);
+      if (!change) return;
+      await em.update(
+        Order,
+        { id: orderId },
+        { status: change.status, cancelReason: change.reason ?? null },
+      );
+      await addToOutbox(em, change.event);
     });
   }
+}
 
-  /** Bloquea el pedido para una transición de estado. */
-  lockOrder(em: EntityManager, id: string): Promise<Order | null> {
-    return em.findOne(Order, { where: { id }, lock: { mode: 'pessimistic_write' } });
-  }
-
-  async setStatus(
-    em: EntityManager,
-    id: string,
-    status: OrderStatus,
-    cancelReason: string | null = null,
-  ) {
-    await em.update(Order, { id }, { status, cancelReason });
-  }
-
-  async addToOutbox(em: EntityManager, event: EventEnvelope): Promise<void> {
-    const row = Object.assign(new OutboxEvent(), {
-      id: event.eventId,
-      routingKey: event.type,
-      payload: event,
-    });
-    await em.save(OutboxEvent, row);
+export class OrderNotFoundError extends Error {
+  constructor(orderId: string) {
+    super(`Pedido ${orderId} no encontrado`);
   }
 }

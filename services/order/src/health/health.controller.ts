@@ -6,7 +6,7 @@ import {
   HealthIndicatorService,
   TypeOrmHealthIndicator,
 } from '@nestjs/terminus';
-import { RabbitMqService } from '../messaging/rabbitmq.service';
+import { RabbitMqService } from '@techstore/nest-common';
 
 @ApiTags('health')
 @Controller('health')

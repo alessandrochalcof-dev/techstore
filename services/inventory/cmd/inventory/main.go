@@ -80,12 +80,22 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer bus.Close()
-	if err := bus.DeclareQueue(events.OrderCreatedQueue, events.OrderCreated); err != nil {
-		return fmt.Errorf("declarando colas: %w", err)
+	payments := events.NewPaymentHandlers(store, log)
+	consumers := []struct {
+		queue, key string
+		handle     events.Handler
+	}{
+		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log).Handle},
+		{events.PaymentApprovedQueue, events.PaymentApproved, payments.Approved},
+		{events.PaymentFailedQueue, events.PaymentFailed, payments.Failed},
 	}
-	handler := events.NewOrderCreatedHandler(db, bus, log)
-	if err := bus.Consume(ctx, events.OrderCreatedQueue, 10, handler.Handle); err != nil {
-		return err
+	for _, c := range consumers {
+		if err := bus.DeclareQueue(c.queue, c.key); err != nil {
+			return fmt.Errorf("declarando %s: %w", c.queue, err)
+		}
+		if err := bus.Consume(ctx, c.queue, 10, c.handle); err != nil {
+			return err
+		}
 	}
 
 	// gRPC

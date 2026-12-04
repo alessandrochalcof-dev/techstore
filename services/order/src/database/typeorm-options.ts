@@ -1,7 +1,7 @@
 import { DataSourceOptions } from 'typeorm';
 import { AppConfig } from '../config';
 import { Order, OrderItem } from '../orders/order.entity';
-import { OutboxEvent, ProcessedEvent } from '../outbox/outbox.entity';
+import { OutboxEvent, ProcessedEvent } from '@techstore/nest-common';
 import { CreateOrders1733356800000 } from './migrations/1733356800000-CreateOrders';
 
 export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {

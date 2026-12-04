@@ -12,7 +12,7 @@ import { AppModule } from '../src/app.module';
 import { CatalogClient } from '../src/clients/catalog.client';
 import { INVENTORY_PROTO } from '../src/clients/inventory.client';
 import { AppConfig } from '../src/config';
-import { STOCK_FAILED_QUEUE } from '../src/orders/stock-failed.consumer';
+import { SagaQueues } from '../src/orders/saga.consumer';
 import { setupApp } from '../src/setup-app';
 
 const SECRET = 'int-secret';
@@ -61,7 +61,11 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
   let ch: amqplib.Channel;
   type Received = {
     routingKey: string;
-    body: { version: number; correlationId: string; payload: { orderId: string; items?: unknown } };
+    body: {
+      version: number;
+      correlationId: string;
+      payload: { orderId: string; items?: unknown; paymentToken?: string };
+    };
   };
   const received: Received[] = [];
   const jwt = new JwtService({ secret: SECRET });
@@ -100,14 +104,14 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
         password: pg.getPassword(),
         name: pg.getDatabase(),
       },
-      jwt: { issuer: 'techstore-auth', accessSecret: SECRET },
-      amqp: {
+      jwt: { issuer: 'techstore-auth', secret: SECRET },
+      messaging: {
         url: rabbit.getAmqpUrl(),
         exchange: EXCHANGE,
         retryDelaysMs: [100, 200],
         prefetch: 5,
+        outbox: { pollMs: 100, batchSize: 50 },
       },
-      outbox: { pollMs: 100, batchSize: 50 },
       inventoryGrpcUrl: `127.0.0.1:${fake.port}`,
       catalogUrl: 'http://no-usado',
     };
@@ -221,6 +225,71 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
     ).toHaveLength(1);
   });
 
+  const createOrder = async (paymentToken?: string) => {
+    const res = await http()
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${tokenFor(userA)}`)
+      .send({ items: [{ productId: laptop.id, quantity: 1 }], paymentToken })
+      .expect(201);
+    const id: string = res.body.id;
+    const created = await waitFor(
+      () => received.find((e) => e.routingKey === 'order.created' && e.body.payload.orderId === id),
+      'order.created',
+    );
+    return { id, created };
+  };
+  const publishEvent = (type: string, orderId: string, extra: Record<string, unknown> = {}) =>
+    ch.publish(
+      EXCHANGE,
+      type,
+      Buffer.from(
+        JSON.stringify({
+          eventId: randomUUID(),
+          type,
+          version: 1,
+          occurredAt: new Date().toISOString(),
+          correlationId: 'int-pay',
+          payload: { orderId, userId: userA, ...extra },
+        }),
+      ),
+    );
+  const statusOf = (id: string, status: string) =>
+    waitFor(async () => {
+      const r = await http()
+        .get(`/api/orders/${id}`)
+        .set('Authorization', `Bearer ${tokenFor(userA)}`);
+      return r.body.status === status ? r.body : undefined;
+    }, `pedido ${status}`);
+
+  it('payment.approved: PENDING → CONFIRMED y publica order.confirmed', async () => {
+    const { id, created } = await createOrder();
+    expect(created.body.payload).toMatchObject({ paymentToken: 'tok_visa' });
+    publishEvent('payment.approved', id, { paymentId: randomUUID(), amount: 150000 });
+    await statusOf(id, 'CONFIRMED');
+    await waitFor(
+      () =>
+        received.find((e) => e.routingKey === 'order.confirmed' && e.body.payload.orderId === id),
+      'order.confirmed',
+    );
+    // Un payment.failed tardío no deshace la confirmación.
+    publishEvent('payment.failed', id, { reason: 'tarde' });
+    await new Promise((r) => setTimeout(r, 500));
+    await statusOf(id, 'CONFIRMED');
+  });
+
+  it('payment.failed: PENDING → CANCELLED con motivo y publica order.cancelled', async () => {
+    const { id, created } = await createOrder('tok_chargeDeclined');
+    expect(created.body.payload).toMatchObject({ paymentToken: 'tok_chargeDeclined' });
+    publishEvent('payment.failed', id, { reason: 'tarjeta rechazada' });
+    const order = await statusOf(id, 'CANCELLED');
+    expect(order.cancelReason).toBe('Pago rechazado: tarjeta rechazada');
+    await waitFor(
+      () =>
+        received.find((e) => e.routingKey === 'order.cancelled' && e.body.payload.orderId === id),
+      'order.cancelled',
+    );
+  });
+
   it('sin stock suficiente: 409 y no se publica nada', async () => {
     const before = received.length;
     await http()
@@ -260,7 +329,7 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
   it('un stock.failed mal formado termina en la DLQ', async () => {
     ch.publish(EXCHANGE, 'stock.failed', Buffer.from('{"basura":true}'));
     const dlq = await waitFor(async () => {
-      const info = await ch.checkQueue(`${STOCK_FAILED_QUEUE}.dlq`);
+      const info = await ch.checkQueue(`${SagaQueues.StockFailed}.dlq`);
       return info.messageCount === 1 ? info : undefined;
     }, 'mensaje en DLQ');
     expect(dlq.messageCount).toBe(1);

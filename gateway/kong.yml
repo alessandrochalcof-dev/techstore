@@ -68,6 +68,26 @@ services:
               header_names: [authorization]
               uri_param_names: []
 
+  # SSE: sin buffering de respuesta y con timeouts largos para que Kong no corte el stream.
+  - name: notification-service
+    url: http://notification:3000
+    connect_timeout: 5000
+    read_timeout: 3600000
+    write_timeout: 3600000
+    routes:
+      - name: notifications
+        paths: ['/api/notifications']
+        strip_path: false
+        response_buffering: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify: [exp]
+              header_names: [authorization]
+              # EventSource del navegador no envía cabeceras: se admite ?access_token=
+              uri_param_names: [access_token]
+
   # Demostración gRPC: Kong proxifica HTTP/2 (puerto 9080) hacia Inventory. Solo se expone
   # CheckStock (lectura); Reserve/Release quedan internos, los usa la saga por eventos.
   - name: inventory-grpc

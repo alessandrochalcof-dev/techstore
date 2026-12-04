@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: up down test seed logs ps check-dbs proto
+.PHONY: up down test e2e seed logs ps check-dbs proto
 
 .env:
 	cp .env.example .env
@@ -11,7 +11,7 @@ up: .env
 down:
 	$(COMPOSE) down
 
-# Unitarias de todo el monorepo + integración (auth requiere `make up`; catalog usa Testcontainers).
+# Unitarias + integración (Testcontainers) + e2e. Requiere `make up` y `make seed`.
 test:
 	pnpm install --frozen-lockfile
 	pnpm turbo run test
@@ -19,6 +19,13 @@ test:
 	pnpm --filter @techstore/catalog test:integration
 	pnpm --filter @techstore/inventory test:integration
 	pnpm --filter @techstore/order test:integration
+	pnpm --filter @techstore/payment test:integration
+	pnpm --filter @techstore/notification test:integration
+	$(MAKE) e2e
+
+# Saga completa contra el stack levantado vía Kong (requiere `make up` y `make seed`).
+e2e:
+	set -a && . ./.env && set +a && pnpm --filter @techstore/e2e e2e
 
 # 1 admin, 1 cliente, 30 productos y su stock (idempotente).
 seed: .env

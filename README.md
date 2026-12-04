@@ -73,7 +73,23 @@ curl localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
 1. Order valida el DTO, toma precios de Catalog (REST) y consulta `CheckStock` (gRPC). Sin stock → **409**.
 2. Guarda el pedido `PENDING` y `order.created` en la tabla `outbox` en la misma transacción; el relay lo publica en `techstore.events`.
 3. Inventory consume `order.created`, reserva y publica `stock.reserved` o `stock.failed`.
-4. Con `stock.failed`, Order pasa el pedido a `CANCELLED` y publica `order.cancelled`.
+4. Payment cobra (simulado) al recibir `stock.reserved` y publica `payment.approved` o `payment.failed`.
+5. Order pasa a `CONFIRMED` (`order.confirmed`) o a `CANCELLED` (`order.cancelled`). Con `payment.failed`, Inventory libera el stock reservado; con `payment.approved`, lo consolida.
+6. Notification envía el correo (simulado) y emite cada cambio por SSE.
+
+### Lo que está simulado
+
+- **Pagos**: no hay pasarela real. El pedido admite `paymentToken`: `tok_visa` (por defecto) aprueba; `tok_chargeDeclined` y `tok_insufficientFunds` rechazan. También se rechaza todo importe mayor que `PAYMENT_MAX_AMOUNT_CENTS` (500000 = 5000 USD).
+- **Correo**: no se envía nada; Notification escribe un log JSON `"message":"correo enviado (simulado)"` con asunto y cuerpo (`make logs`).
+
+### Notificaciones en tiempo real (SSE)
+
+```bash
+curl -N "localhost:8000/api/notifications/stream?access_token=$TOKEN"
+# o con cabecera: curl -N localhost:8000/api/notifications/stream -H "Authorization: Bearer $TOKEN"
+```
+
+Eventos: `connected`, `order-status` (`{orderId, status, reason?}`) y `heartbeat` cada 15 s.
 
 Cada cola tiene `.retry.1..3` (1 s, 5 s, 25 s) y `.dlq`. Para ver los eventos: RabbitMQ Management → Queues.
 Tras `make seed`, la _PlayStation 5 Slim_ tiene 1 unidad: dos pedidos simultáneos muestran el caso CANCELLED.
@@ -90,13 +106,14 @@ Kong solo publica `CheckStock` (puerto 9080, HTTP/2); `ReserveStock`/`ReleaseSto
 
 ## Comandos
 
-| Comando     | Qué hace                                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------- |
-| `make up`   | Levanta la infraestructura en segundo plano                                                             |
-| `make down` | Detiene los contenedores (conserva volúmenes)                                                           |
-| `make test` | Unitarias (Turbo) + integración: auth (requiere `make up`); catalog, inventory y order (Testcontainers) |
-| `make seed` | Crea el usuario admin                                                                                   |
-| `make logs` | Sigue los logs de todos los contenedores                                                                |
+| Comando     | Qué hace                                                                         |
+| ----------- | -------------------------------------------------------------------------------- |
+| `make up`   | Levanta la infraestructura en segundo plano                                      |
+| `make down` | Detiene los contenedores (conserva volúmenes)                                    |
+| `make test` | Unitarias + integración (Testcontainers) + e2e; requiere `make up` y `make seed` |
+| `make e2e`  | Solo la saga completa contra el stack (vía Kong)                                 |
+| `make seed` | Crea el usuario admin                                                            |
+| `make logs` | Sigue los logs de todos los contenedores                                         |
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
 Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml down -v` y `make up`.
@@ -107,8 +124,9 @@ Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml dow
 apps/       shell, mfe-catalog, mfe-cart, mfe-orders
 services/   auth, catalog, inventory, order, payment, notification
 gateway/    Kong DB-less
-packages/   contracts (eventos Zod + inventory.proto), ui
-infra/      docker-compose e init de Postgres
+packages/   contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui
+tests/e2e/  saga completa contra el stack
+infra/      docker-compose, init de Postgres y Dockerfile común NestJS
 docs/       decisiones y documentación
 ```
 

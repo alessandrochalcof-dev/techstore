@@ -1,0 +1,14 @@
+{
+  "name": "@techstore/e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pruebas end-to-end de la saga Comprar contra el stack levantado (vía Kong)",
+  "scripts": {
+    "e2e": "node --test --test-concurrency=1 --test-timeout=90000 saga.e2e.mjs"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.12.5",
+    "@grpc/proto-loader": "^0.7.13",
+    "@techstore/contracts": "workspace:*"
+  }
+}

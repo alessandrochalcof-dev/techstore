@@ -163,40 +163,48 @@ func ReserveTx(ctx context.Context, tx pgx.Tx, orderID string, items []Item) (Re
 	return ReserveResult{Reserved: true}, nil
 }
 
-// Release devuelve al disponible lo reservado por el pedido. Idempotente: true si había algo que liberar.
+// Release devuelve al disponible lo reservado por el pedido (compensación).
+// Idempotente: true si había algo que liberar.
 func (s *Store) Release(ctx context.Context, orderID string) (bool, error) {
-	released := false
+	return s.settle(ctx, orderID, "RELEASED", `UPDATE stock SET available = available + $2,
+		reserved = reserved - $2, updated_at = now() WHERE product_id = $1`)
+}
+
+// Commit consolida la reserva de un pedido pagado: las unidades dejan de estar reservadas
+// (ya vendidas). Idempotente: true si había algo que consolidar.
+func (s *Store) Commit(ctx context.Context, orderID string) (bool, error) {
+	return s.settle(ctx, orderID, "COMMITTED", `UPDATE stock SET reserved = reserved - $2,
+		updated_at = now() WHERE product_id = $1`)
+}
+
+// settle cierra las reservas RESERVED del pedido con `status` y ajusta el stock con `stockSQL`.
+func (s *Store) settle(ctx context.Context, orderID, status, stockSQL string) (bool, error) {
+	changed := false
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE reservations SET status = 'RELEASED', updated_at = now()
-			WHERE order_id = $1 AND status = 'RESERVED' RETURNING product_id::text, quantity`, orderID)
+		rows, err := tx.Query(ctx, `UPDATE reservations SET status = $2, updated_at = now()
+			WHERE order_id = $1 AND status = 'RESERVED' RETURNING product_id::text, quantity`, orderID, status)
 		if err != nil {
 			return err
 		}
-		var items []Item
-		for rows.Next() {
+		items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Item, error) {
 			var it Item
-			if err := rows.Scan(&it.ProductID, &it.Quantity); err != nil {
-				return err
-			}
-			items = append(items, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+			return it, r.Scan(&it.ProductID, &it.Quantity)
+		})
+		if err != nil {
 			return err
 		}
 		for _, it := range items {
-			if _, err := tx.Exec(ctx, `UPDATE stock SET available = available + $2, reserved = reserved - $2,
-				updated_at = now() WHERE product_id = $1`, it.ProductID, it.Quantity); err != nil {
+			if _, err := tx.Exec(ctx, stockSQL, it.ProductID, it.Quantity); err != nil {
 				return err
 			}
 		}
-		released = len(items) > 0
+		changed = len(items) > 0
 		return nil
 	})
-	return released, err
+	return changed, err
 }
 
-// Upsert fija el stock disponible inicial de un producto si no existe (lo usa el seed).
+// InsertIfMissing fija el stock disponible inicial de un producto si no existe (lo usa el seed).
 func (s *Store) InsertIfMissing(ctx context.Context, productID string, available int32) (bool, error) {
 	tag, err := s.db.Exec(ctx, `INSERT INTO stock (product_id, available) VALUES ($1, $2)
 		ON CONFLICT (product_id) DO NOTHING`, productID, available)
