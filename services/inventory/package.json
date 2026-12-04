@@ -1,0 +1,13 @@
+{
+  "name": "@techstore/inventory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Inventory Service en Go (scripts para que Turborepo lo orqueste)",
+  "scripts": {
+    "build": "go build -o dist/inventory ./cmd/inventory",
+    "lint": "go vet -tags integration ./...",
+    "typecheck": "go vet ./...",
+    "test": "go test ./...",
+    "test:integration": "go test -count=1 -tags integration ./..."
+  }
+}

@@ -1,0 +1,68 @@
+import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import * as grpc from '@grpc/grpc-js';
+import * as protoLoader from '@grpc/proto-loader';
+import { AppConfig, CONFIG } from '../config';
+
+export interface StockItem {
+  productId: string;
+  quantity: number;
+}
+
+export interface CheckStockResult {
+  available: boolean;
+  items: { productId: string; requested: number; available: number }[];
+}
+
+type CheckStockFn = (
+  req: { items: StockItem[] },
+  metadata: grpc.Metadata,
+  options: grpc.CallOptions,
+  cb: (err: grpc.ServiceError | null, res: CheckStockResult) => void,
+) => void;
+
+/** Ruta del .proto compartido en packages/contracts (fuente única del contrato gRPC). */
+export const INVENTORY_PROTO = require.resolve('@techstore/contracts/proto/inventory.proto');
+
+/** Cliente gRPC de InventoryService (llamada síncrona del flujo de compra). */
+@Injectable()
+export class InventoryClient implements OnModuleDestroy {
+  private readonly client: grpc.Client & { CheckStock: CheckStockFn };
+
+  constructor(@Inject(CONFIG) config: AppConfig) {
+    const definition = protoLoader.loadSync(INVENTORY_PROTO, {
+      keepCase: false,
+      longs: Number,
+      enums: String,
+      defaults: true,
+    });
+    const pkg = grpc.loadPackageDefinition(definition) as unknown as {
+      techstore: { inventory: { v1: { InventoryService: grpc.ServiceClientConstructor } } };
+    };
+    const Ctor = pkg.techstore.inventory.v1.InventoryService;
+    this.client = new Ctor(
+      config.inventoryGrpcUrl,
+      grpc.credentials.createInsecure(),
+    ) as unknown as InventoryClient['client'];
+  }
+
+  checkStock(
+    items: StockItem[],
+    correlationId: string,
+    timeoutMs = 3000,
+  ): Promise<CheckStockResult> {
+    const metadata = new grpc.Metadata();
+    metadata.set('x-correlation-id', correlationId);
+    return new Promise((resolve, reject) =>
+      this.client.CheckStock(
+        { items },
+        metadata,
+        { deadline: Date.now() + timeoutMs },
+        (err, res) => (err ? reject(err) : resolve(res)),
+      ),
+    );
+  }
+
+  onModuleDestroy() {
+    this.client.close();
+  }
+}

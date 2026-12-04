@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package techstore.inventory.v1;
 
-option go_package = "github.com/techstore/contracts/gen/inventory/v1;inventoryv1";
+option go_package = "github.com/techstore/inventory/gen/inventory/v1;inventoryv1";
 
 service InventoryService {
   // Consulta si hay stock suficiente para todos los ítems (sin reservar).

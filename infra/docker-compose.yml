@@ -94,12 +94,62 @@ services:
       redis: { condition: service_healthy }
     networks: [techstore]
 
+  inventory:
+    build:
+      context: ..
+      dockerfile: services/inventory/Dockerfile
+    restart: unless-stopped
+    environment:
+      GRPC_PORT: 50051
+      HTTP_PORT: 8081
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:?}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: inventory_db
+      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
+      RETRY_DELAYS: ${INVENTORY_RETRY_DELAYS:-1s,5s,25s}
+      CATALOG_URL: http://catalog:8080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks: [techstore]
+
+  order:
+    build:
+      context: ..
+      dockerfile: services/order/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:?}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: orders_db
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
+      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
+      RETRY_DELAYS_MS: ${ORDER_RETRY_DELAYS_MS:-1000,5000,25000}
+      OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
+      INVENTORY_GRPC_URL: inventory:50051
+      CATALOG_URL: http://catalog:8080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      inventory: { condition: service_healthy }
+    networks: [techstore]
+
   kong:
     image: kong:3.9
     entrypoint: ['/bin/sh', '/kong/docker-entrypoint.sh']
     environment:
       KONG_DATABASE: 'off'
-      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_PROXY_LISTEN: 0.0.0.0:8000, 0.0.0.0:9080 http2
       KONG_ADMIN_LISTEN: 0.0.0.0:8001
       KONG_STATUS_LISTEN: 0.0.0.0:8100
       KONG_PROXY_ACCESS_LOG: /dev/stdout
@@ -117,6 +167,7 @@ services:
       - ../gateway:/kong:ro
     ports:
       - '${KONG_PORT:-8000}:8000'
+      - '${KONG_GRPC_PORT:-9080}:9080'
       - '127.0.0.1:${KONG_ADMIN_PORT:-8001}:8001'
     healthcheck:
       test: ['CMD', 'kong', 'health']
@@ -126,6 +177,7 @@ services:
     depends_on:
       auth: { condition: service_healthy }
       catalog: { condition: service_healthy }
+      order: { condition: service_healthy }
     networks: [techstore]
 
 volumes:

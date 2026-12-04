@@ -1,0 +1,128 @@
+import {
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { OrderCreatedV1 } from '@techstore/contracts';
+import { randomUUID } from 'node:crypto';
+import { CatalogClient, CatalogUnavailableError } from '../src/clients/catalog.client';
+import { InventoryClient } from '../src/clients/inventory.client';
+import { EventEnvelope } from '../src/messaging/rabbitmq.service';
+import { Order, OrderStatus } from '../src/orders/order.entity';
+import { OrdersRepository } from '../src/orders/orders.repository';
+import { OrdersService, mergeItems } from '../src/orders/orders.service';
+
+const laptop = { id: randomUUID(), name: 'Laptop', priceCents: 100000 };
+const mouse = { id: randomUUID(), name: 'Mouse', priceCents: 2500 };
+const user = randomUUID();
+
+function setup(opts: { available?: boolean; inventoryDown?: boolean; catalogDown?: boolean } = {}) {
+  const products = new Map<string, typeof laptop>([laptop, mouse].map((p) => [p.id, p]));
+  const catalog = {
+    getProduct: jest.fn(async (id: string) => {
+      if (opts.catalogDown) throw new CatalogUnavailableError('caído');
+      return products.get(id) ?? null;
+    }),
+  };
+  const inventory = {
+    checkStock: jest.fn(async (items: { productId: string; quantity: number }[]) => {
+      if (opts.inventoryDown) throw new Error('UNAVAILABLE');
+      const available = opts.available ?? true;
+      return {
+        available,
+        items: items.map((i) => ({ ...i, requested: i.quantity, available: available ? 99 : 0 })),
+      };
+    }),
+  };
+  const repo = {
+    createWithEvent: jest.fn(async (...args: [Order, EventEnvelope]) =>
+      Object.assign(args[0], { createdAt: new Date(), updatedAt: new Date() }),
+    ),
+    findOneForUser: jest.fn(async () => null),
+  };
+  const service = new OrdersService(
+    repo as unknown as OrdersRepository,
+    catalog as unknown as CatalogClient,
+    inventory as unknown as InventoryClient,
+  );
+  return { service, repo, catalog, inventory };
+}
+
+describe('OrdersService.create', () => {
+  it('crea el pedido PENDING con precios del catálogo y order.created válido en el outbox', async () => {
+    const { service, repo } = setup();
+    const res = await service.create(
+      user,
+      {
+        items: [
+          { productId: laptop.id, quantity: 1 },
+          { productId: mouse.id, quantity: 2 },
+        ],
+      },
+      'corr-1',
+    );
+    expect(res.status).toBe(OrderStatus.Pending);
+    expect(res.totalCents).toBe(100000 + 2 * 2500);
+    expect(res.items.map((i) => i.productName)).toEqual(['Laptop', 'Mouse']);
+
+    const [order, event] = repo.createWithEvent.mock.calls[0];
+    expect(order.userId).toBe(user);
+    expect(() => OrderCreatedV1.parse(event)).not.toThrow();
+    expect(event).toMatchObject({
+      type: 'order.created',
+      version: 1,
+      correlationId: 'corr-1',
+      payload: { orderId: order.id, userId: user, total: 105000 },
+    });
+  });
+
+  it('agrupa productos repetidos antes de consultar stock', async () => {
+    const { service, inventory } = setup();
+    await service.create(
+      user,
+      {
+        items: [
+          { productId: mouse.id, quantity: 1 },
+          { productId: mouse.id, quantity: 2 },
+        ],
+      },
+      'c',
+    );
+    expect(inventory.checkStock).toHaveBeenCalledWith([{ productId: mouse.id, quantity: 3 }], 'c');
+    expect(mergeItems([{ productId: 'a', quantity: 1 }])).toEqual([
+      { productId: 'a', quantity: 1 },
+    ]);
+  });
+
+  it('responde 409 si no hay stock y no guarda nada', async () => {
+    const { service, repo } = setup({ available: false });
+    await expect(
+      service.create(user, { items: [{ productId: laptop.id, quantity: 3 }] }, 'c'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(repo.createWithEvent).not.toHaveBeenCalled();
+  });
+
+  it('responde 422 si un producto no existe en el catálogo', async () => {
+    const { service, inventory } = setup();
+    await expect(
+      service.create(user, { items: [{ productId: randomUUID(), quantity: 1 }] }, 'c'),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(inventory.checkStock).not.toHaveBeenCalled();
+  });
+
+  it('responde 503 si inventory o catalog no están disponibles', async () => {
+    const body = { items: [{ productId: laptop.id, quantity: 1 }] };
+    await expect(
+      setup({ inventoryDown: true }).service.create(user, body, 'c'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(
+      setup({ catalogDown: true }).service.create(user, body, 'c'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('get devuelve 404 si el pedido no es del usuario', async () => {
+    const { service } = setup();
+    await expect(service.get(randomUUID(), user)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});

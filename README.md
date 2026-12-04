@@ -60,15 +60,43 @@ curl -X POST localhost:8000/api/products -H "Authorization: Bearer <token admin>
 - `make seed` crea el admin y el cliente del `.env` y 30 productos (idempotente).
 - Si cambias `gateway/kong.yml`: `docker compose --env-file .env -f infra/docker-compose.yml restart kong`.
 
+## Pedidos y saga (Order + Inventory)
+
+```bash
+TOKEN=<accessToken del cliente>
+curl -X POST localhost:8000/api/orders -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"items":[{"productId":"<id>","quantity":1}]}'   # 201 PENDING
+curl localhost:8000/api/orders -H "Authorization: Bearer $TOKEN"          # solo mis pedidos
+curl localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
+```
+
+1. Order valida el DTO, toma precios de Catalog (REST) y consulta `CheckStock` (gRPC). Sin stock → **409**.
+2. Guarda el pedido `PENDING` y `order.created` en la tabla `outbox` en la misma transacción; el relay lo publica en `techstore.events`.
+3. Inventory consume `order.created`, reserva y publica `stock.reserved` o `stock.failed`.
+4. Con `stock.failed`, Order pasa el pedido a `CANCELLED` y publica `order.cancelled`.
+
+Cada cola tiene `.retry.1..3` (1 s, 5 s, 25 s) y `.dlq`. Para ver los eventos: RabbitMQ Management → Queues.
+Tras `make seed`, la _PlayStation 5 Slim_ tiene 1 unidad: dos pedidos simultáneos muestran el caso CANCELLED.
+
+### gRPC vía Kong (demostración REST vs gRPC)
+
+```bash
+grpcurl -plaintext -import-path packages/contracts/proto -proto inventory.proto \
+  -d '{"items":[{"product_id":"<id>","quantity":2}]}' \
+  localhost:9080 techstore.inventory.v1.InventoryService/CheckStock
+```
+
+Kong solo publica `CheckStock` (puerto 9080, HTTP/2); `ReserveStock`/`ReleaseStock` son internos.
+
 ## Comandos
 
-| Comando     | Qué hace                                                                              |
-| ----------- | ------------------------------------------------------------------------------------- |
-| `make up`   | Levanta la infraestructura en segundo plano                                           |
-| `make down` | Detiene los contenedores (conserva volúmenes)                                         |
-| `make test` | Unitarias (Turbo) + integración: auth (requiere `make up`) y catalog (Testcontainers) |
-| `make seed` | Crea el usuario admin                                                                 |
-| `make logs` | Sigue los logs de todos los contenedores                                              |
+| Comando     | Qué hace                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------- |
+| `make up`   | Levanta la infraestructura en segundo plano                                                             |
+| `make down` | Detiene los contenedores (conserva volúmenes)                                                           |
+| `make test` | Unitarias (Turbo) + integración: auth (requiere `make up`); catalog, inventory y order (Testcontainers) |
+| `make seed` | Crea el usuario admin                                                                                   |
+| `make logs` | Sigue los logs de todos los contenedores                                                                |
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
 Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml down -v` y `make up`.
