@@ -1,0 +1,4 @@
+# Punto de entrada para `docker compose up` desde la raíz.
+include:
+  - path: infra/docker-compose.yml
+    env_file: .env

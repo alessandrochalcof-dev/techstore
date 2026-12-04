@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package techstore.inventory.v1;
+
+option go_package = "github.com/techstore/contracts/gen/inventory/v1;inventoryv1";
+
+service InventoryService {
+  // Consulta si hay stock suficiente para todos los ítems (sin reservar).
+  rpc CheckStock(CheckStockRequest) returns (CheckStockResponse);
+  // Reserva stock para un pedido. Idempotente por order_id.
+  rpc ReserveStock(ReserveStockRequest) returns (ReserveStockResponse);
+  // Libera la reserva de un pedido. Idempotente por order_id.
+  rpc ReleaseStock(ReleaseStockRequest) returns (ReleaseStockResponse);
+}
+
+message StockItem {
+  string product_id = 1;
+  int32 quantity = 2;
+}
+
+message ItemAvailability {
+  string product_id = 1;
+  int32 requested = 2;
+  int32 available = 3;
+}
+
+message CheckStockRequest {
+  repeated StockItem items = 1;
+}
+
+message CheckStockResponse {
+  bool available = 1;
+  repeated ItemAvailability items = 2;
+}
+
+message ReserveStockRequest {
+  string order_id = 1;
+  repeated StockItem items = 2;
+}
+
+message ReserveStockResponse {
+  bool reserved = 1;
+  string reason = 2;
+}
+
+message ReleaseStockRequest {
+  string order_id = 1;
+}
+
+message ReleaseStockResponse {
+  bool released = 1;
+}
