@@ -289,6 +289,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.7(webpack-cli@5.1.4)(webpack@5.113.0)
 
+  packages/auth-go: {}
+
   packages/auth-nest:
     dependencies:
       express:
@@ -528,9 +530,6 @@ importers:
       '@nestjs/core':
         specifier: ^11.0.0
         version: 11.2.12(@nestjs/common@11.2.12(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/platform-express@11.2.12)(reflect-metadata@0.2.2)(rxjs@7.8.2)
-      '@nestjs/jwt':
-        specifier: ^11.0.0
-        version: 11.0.2(@nestjs/common@11.2.12(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))
       '@nestjs/platform-express':
         specifier: ^11.0.0
         version: 11.2.12(@nestjs/common@11.2.12(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.12)
@@ -543,6 +542,9 @@ importers:
       '@nestjs/typeorm':
         specifier: ^11.0.0
         version: 11.0.3(@nestjs/common@11.2.12(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.12)(reflect-metadata@0.2.2)(rxjs@7.8.2)(typeorm@0.3.31(ioredis@5.11.1)(pg@8.23.1))
+      '@techstore/auth-nest':
+        specifier: workspace:*
+        version: link:../../packages/auth-nest
       '@techstore/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

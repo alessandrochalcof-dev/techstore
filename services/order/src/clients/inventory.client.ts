@@ -45,13 +45,16 @@ export class InventoryClient implements OnModuleDestroy {
     ) as unknown as InventoryClient['client'];
   }
 
+  /** `accessToken`: el token de Keycloak del usuario; Inventory lo exige en cada llamada gRPC. */
   checkStock(
     items: StockItem[],
     correlationId: string,
+    accessToken: string,
     timeoutMs = 3000,
   ): Promise<CheckStockResult> {
     const metadata = new grpc.Metadata();
     metadata.set('x-correlation-id', correlationId);
+    metadata.set('authorization', `Bearer ${accessToken}`);
     return new Promise((resolve, reject) =>
       this.client.CheckStock(
         { items },

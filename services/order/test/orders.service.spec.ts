@@ -62,6 +62,7 @@ describe('OrdersService.create', () => {
         shippingAddress: { fullName: ' Ana ', line1: 'Av. 1', city: 'Lima', phone: '987654321' },
       },
       'corr-1',
+      'token-usuario',
     );
     expect(res.status).toBe(OrderStatus.Pending);
     expect(res.totalCents).toBe(100000 + 2 * 2500);
@@ -95,8 +96,13 @@ describe('OrdersService.create', () => {
         ],
       },
       'c',
+      'token-usuario',
     );
-    expect(inventory.checkStock).toHaveBeenCalledWith([{ productId: mouse.id, quantity: 3 }], 'c');
+    expect(inventory.checkStock).toHaveBeenCalledWith(
+      [{ productId: mouse.id, quantity: 3 }],
+      'c',
+      'token-usuario',
+    );
     expect(mergeItems([{ productId: 'a', quantity: 1 }])).toEqual([
       { productId: 'a', quantity: 1 },
     ]);
@@ -104,7 +110,12 @@ describe('OrdersService.create', () => {
 
   it('con stock insuficiente según CheckStock crea el pedido PENDING: decide la reserva', async () => {
     const { service, repo } = setup({ available: false });
-    const res = await service.create(user, { items: [{ productId: laptop.id, quantity: 3 }] }, 'c');
+    const res = await service.create(
+      user,
+      { items: [{ productId: laptop.id, quantity: 3 }] },
+      'c',
+      'token-usuario',
+    );
     expect(res.status).toBe(OrderStatus.Pending);
     expect(repo.createWithEvent).toHaveBeenCalledTimes(1);
   });
@@ -112,7 +123,12 @@ describe('OrdersService.create', () => {
   it('responde 422 si un producto no existe en el catálogo', async () => {
     const { service, inventory } = setup();
     await expect(
-      service.create(user, { items: [{ productId: randomUUID(), quantity: 1 }] }, 'c'),
+      service.create(
+        user,
+        { items: [{ productId: randomUUID(), quantity: 1 }] },
+        'c',
+        'token-usuario',
+      ),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(inventory.checkStock).not.toHaveBeenCalled();
   });
@@ -120,10 +136,10 @@ describe('OrdersService.create', () => {
   it('responde 503 si inventory o catalog no están disponibles', async () => {
     const body = { items: [{ productId: laptop.id, quantity: 1 }] };
     await expect(
-      setup({ inventoryDown: true }).service.create(user, body, 'c'),
+      setup({ inventoryDown: true }).service.create(user, body, 'c', 'token-usuario'),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     await expect(
-      setup({ catalogDown: true }).service.create(user, body, 'c'),
+      setup({ catalogDown: true }).service.create(user, body, 'c', 'token-usuario'),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 

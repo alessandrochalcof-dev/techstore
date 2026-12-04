@@ -161,15 +161,13 @@ services:
       args: { SERVICE: order }
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       PORT: 3000
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: orders_db
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
       AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${ORDER_RETRY_DELAYS_MS:-1000,5000,25000}
@@ -178,6 +176,7 @@ services:
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       inventory: { condition: service_healthy }

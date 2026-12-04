@@ -8,7 +8,7 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import { AuthenticatedRequest, JwtAuthGuard } from '@techstore/nest-common';
+import { AuthenticatedRequest, JwtAuthGuard, bearerToken } from '@techstore/auth-nest';
 import { CreateOrderDto, OrderResponseDto } from './dto/order.dto';
 import { OrdersService } from './orders.service';
 
@@ -24,7 +24,8 @@ export class OrdersController {
   @ApiConflictResponse({ description: 'Stock insuficiente' })
   @ApiUnprocessableEntityResponse({ description: 'Producto inexistente' })
   create(@Req() req: AuthenticatedRequest, @Body() dto: CreateOrderDto) {
-    return this.orders.create(req.user.sub, dto, String(req.id));
+    // El usuario es el `sub` de Keycloak; su token se reenvía a Inventory (gRPC).
+    return this.orders.create(req.user.sub, dto, String(req.id), bearerToken(req));
   }
 
   @Get()

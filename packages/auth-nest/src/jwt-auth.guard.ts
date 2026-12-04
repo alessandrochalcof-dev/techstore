@@ -84,3 +84,10 @@ export function toAuthUser(payload: JWTPayload): AuthUser {
     claims: payload,
   };
 }
+
+/** Token Bearer de la petición (ya validado por JwtAuthGuard), para reenviarlo a otro servicio. */
+export function bearerToken(req: Request): string {
+  const [scheme, token] = (req.headers.authorization ?? '').split(' ');
+  if (scheme !== 'Bearer' || !token) throw new UnauthorizedException('Token ausente');
+  return token;
+}

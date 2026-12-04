@@ -1,7 +1,7 @@
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import { INestApplication } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { startTestKeycloak, type TestKeycloak } from '@techstore/auth-nest/testing';
 import { Test } from '@nestjs/testing';
 import { PostgreSqlContainer, StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { RabbitMQContainer, StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
@@ -15,7 +15,8 @@ import { AppConfig } from '../src/config';
 import { SagaQueues } from '../src/orders/saga.consumer';
 import { setupApp } from '../src/setup-app';
 
-const SECRET = 'int-secret';
+/** Tokens Bearer que llegan al Inventory falso: Order debe reenviar el del usuario. */
+const forwardedAuth: string[] = [];
 const EXCHANGE = 'techstore.events';
 const laptop = { id: randomUUID(), name: 'Laptop Pro', priceCents: 150000 };
 const stock = new Map<string, number>([[laptop.id, 5]]);
@@ -36,6 +37,7 @@ async function startFakeInventory(): Promise<{ server: grpc.Server; port: number
       call: grpc.ServerUnaryCall<{ items: { productId: string; quantity: number }[] }, unknown>,
       cb: grpc.sendUnaryData<unknown>,
     ) => {
+      forwardedAuth.push(String(call.metadata.get('authorization')[0] ?? ''));
       const items = call.request.items.map((i) => ({
         productId: i.productId,
         requested: i.quantity,
@@ -68,14 +70,12 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
     };
   };
   const received: Received[] = [];
-  const jwt = new JwtService({ secret: SECRET });
+  // Usuarios = `sub` de Keycloak; tokens RS256 firmados con una llave de test (JWKS local).
+  let keycloak: TestKeycloak;
   const userA = randomUUID();
   const userB = randomUUID();
-  const tokenFor = (sub: string) =>
-    jwt.sign(
-      { sub, email: `${sub}@t.dev`, role: 'customer' },
-      { issuer: 'techstore-auth', expiresIn: 600 },
-    );
+  const tokens: Record<string, string> = {};
+  const tokenFor = (sub: string) => tokens[sub];
 
   const waitFor = async <T>(fn: () => Promise<T | undefined> | T | undefined, what: string) => {
     const deadline = Date.now() + 15000;
@@ -92,6 +92,9 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
       new PostgreSqlContainer('postgres:16-alpine').withDatabase('orders_db').start(),
       new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
     ]);
+    keycloak = await startTestKeycloak();
+    tokens[userA] = await keycloak.token(userA);
+    tokens[userB] = await keycloak.token(userB);
     const fake = await startFakeInventory();
     inventory = fake.server;
 
@@ -104,7 +107,7 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
         password: pg.getPassword(),
         name: pg.getDatabase(),
       },
-      jwt: { issuer: 'techstore-auth', secret: SECRET },
+      auth: keycloak.options,
       messaging: {
         url: rabbit.getAmqpUrl(),
         exchange: EXCHANGE,
@@ -150,13 +153,24 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
     await app?.close();
     await conn?.close();
     inventory?.forceShutdown();
+    await keycloak?.close();
     await Promise.all([pg?.stop(), rabbit?.stop()]);
   });
 
   const http = () => request(app.getHttpServer());
 
-  it('exige JWT y valida el DTO', async () => {
+  it('exige un token de Keycloak válido y valida el DTO', async () => {
     await http().post('/api/orders').send({ items: [] }).expect(401);
+    // Firmado por otra clave, con otra audiencia o caducado: 401 aunque el payload parezca válido.
+    const other = await startTestKeycloak();
+    for (const bad of [
+      await other.token(userA),
+      await keycloak.token(userA, { audience: 'account' }),
+      await keycloak.token(userA, { expiresInSeconds: -120 }),
+    ]) {
+      await http().get('/api/orders').set('Authorization', `Bearer ${bad}`).expect(401);
+    }
+    await other.close();
     await http()
       .post('/api/orders')
       .set('Authorization', `Bearer ${tokenFor(userA)}`)
@@ -199,6 +213,8 @@ describe('Order Service (integración: Postgres + RabbitMQ con Testcontainers)',
       .send({ items: [{ productId: laptop.id, quantity: 2 }] })
       .expect(201);
     expect(res.body).toMatchObject({ status: 'PENDING', totalCents: 300000 });
+    // El token del usuario se reenvía a Inventory en los metadatos gRPC.
+    expect(forwardedAuth.at(-1)).toBe(`Bearer ${tokenFor(userA)}`);
     const orderId: string = res.body.id;
 
     const created = await waitFor(
