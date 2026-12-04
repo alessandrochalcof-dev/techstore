@@ -32,18 +32,22 @@ export const options = {
   },
 };
 
+// Token real de Keycloak (cliente de pruebas `techstore-tests`, password grant) obtenido por la
+// red interna; el `iss` es el público porque el hostname de Keycloak es fijo.
+const KEYCLOAK = __ENV.KEYCLOAK_URL || 'http://keycloak:8080';
+
 export function setup() {
-  const login = http.post(
-    `${API}/auth/login`,
-    JSON.stringify({
-      email: __ENV.CUSTOMER_EMAIL || 'cliente@techstore.dev',
-      password: __ENV.CUSTOMER_PASSWORD || 'change_me_cliente',
-    }),
-    { headers: { 'Content-Type': 'application/json' } },
-  );
-  if (login.status !== 200) throw new Error(`login ${login.status}: ¿ejecutaste make seed?`);
+  const login = http.post(`${KEYCLOAK}/realms/techstore/protocol/openid-connect/token`, {
+    grant_type: 'password',
+    client_id: 'techstore-tests',
+    client_secret: __ENV.KEYCLOAK_TESTS_CLIENT_SECRET || 'change_me_tests_client_secret',
+    username: __ENV.CUSTOMER_EMAIL || 'cliente@techstore.dev',
+    password: __ENV.CUSTOMER_PASSWORD || 'change_me_cliente',
+    scope: 'openid',
+  });
+  if (login.status !== 200) throw new Error(`Keycloak ${login.status}: ${login.body}`);
   const products = http.get(`${API}/products?pageSize=20`).json('items');
-  return { token: login.json('accessToken'), productIds: products.map((p) => p.id) };
+  return { token: login.json('access_token'), productIds: products.map((p) => p.id) };
 }
 
 export default function ({ token, productIds }) {

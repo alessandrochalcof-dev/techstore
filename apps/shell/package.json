@@ -2,7 +2,7 @@
   "name": "@techstore/shell",
   "version": "1.0.0",
   "private": true,
-  "description": "Host de Module Federation: layout, navegaci\u00f3n, sesi\u00f3n y carga de los microfrontends",
+  "description": "Host de Module Federation: layout, navegación, sesión y carga de los microfrontends",
   "scripts": {
     "dev": "webpack serve --mode development",
     "build": "webpack --mode production",
@@ -11,11 +11,12 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",
+    "@techstore/session": "workspace:*",
     "@techstore/ui": "workspace:*",
+    "oidc-client-ts": "^3.5.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.0",
-    "@techstore/session": "workspace:*"
+    "react-router-dom": "^6.28.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",

@@ -1,8 +1,3 @@
-export interface Tokens {
-  accessToken: string;
-  refreshToken: string;
-}
-
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -16,9 +11,10 @@ export class ApiError extends Error {
 
 export interface ApiClientDeps {
   baseUrl: string;
-  getTokens: () => Tokens | null;
-  setTokens: (tokens: Tokens) => void;
-  /** Se llama cuando el refresh falla: la sesión ya no es válida. */
+  getAccessToken: () => string | null;
+  /** Renueva el token (silent renew de OIDC). false si la sesión ya no es válida. */
+  renew: () => Promise<boolean>;
+  /** Se llama cuando la renovación falla. */
   onAuthFailure: () => void;
   fetchFn?: typeof fetch;
 }
@@ -26,7 +22,7 @@ export interface ApiClientDeps {
 export interface RequestOptions {
   method?: string;
   body?: unknown;
-  /** false para endpoints públicos (login, registro): no se envía token ni se intenta refresh. */
+  /** false para endpoints públicos: no se envía token ni se intenta renovar. */
   auth?: boolean;
 }
 
@@ -50,40 +46,27 @@ async function readBody(res: Response): Promise<unknown> {
 }
 
 /**
- * Cliente HTTP contra Kong. Ante un 401 renueva el access token con el refresh token
- * (una sola renovación en vuelo aunque fallen varias peticiones a la vez) y reintenta una vez.
+ * Cliente HTTP contra Kong con el access token de Keycloak. Ante un 401 renueva el token en
+ * silencio (una sola renovación en vuelo aunque fallen varias peticiones a la vez) y reintenta.
  */
 export function createApiClient(deps: ApiClientDeps) {
   const fetchFn = deps.fetchFn ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
-  let refreshing: Promise<boolean> | null = null;
+  let renewing: Promise<boolean> | null = null;
 
-  function refresh(): Promise<boolean> {
-    const refreshToken = deps.getTokens()?.refreshToken;
-    if (!refreshToken) return Promise.resolve(false);
-    refreshing ??= (async () => {
-      try {
-        const res = await fetchFn(`${deps.baseUrl}/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken }),
-        });
-        if (!res.ok) return false;
-        const body = (await res.json()) as Tokens;
-        deps.setTokens({ accessToken: body.accessToken, refreshToken: body.refreshToken });
-        return true;
-      } catch {
-        return false;
-      } finally {
-        refreshing = null;
-      }
-    })();
-    return refreshing;
+  function renew(): Promise<boolean> {
+    renewing ??= deps
+      .renew()
+      .catch(() => false)
+      .finally(() => {
+        renewing = null;
+      });
+    return renewing;
   }
 
   async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     const auth = opts.auth ?? true;
     const send = () => {
-      const token = auth ? deps.getTokens()?.accessToken : undefined;
+      const token = auth ? deps.getAccessToken() : null;
       return fetchFn(`${deps.baseUrl}${path}`, {
         method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
         headers: {
@@ -96,8 +79,8 @@ export function createApiClient(deps: ApiClientDeps) {
     };
 
     let res = await send();
-    if (res.status === 401 && auth && deps.getTokens()) {
-      if (await refresh()) {
+    if (res.status === 401 && auth && deps.getAccessToken()) {
+      if (await renew()) {
         res = await send();
       } else {
         deps.onAuthFailure();

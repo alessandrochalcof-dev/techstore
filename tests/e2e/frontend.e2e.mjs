@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { chromium } from 'playwright';
+import { loginInBrowser, registerInBrowser } from './keycloak.mjs';
 import { compose, waitHealthy } from './stack.mjs';
 
 const SHELL = process.env.E2E_SHELL_URL ?? 'http://localhost:3000';
@@ -27,17 +28,13 @@ describe('Frontend: Shell + mfe-catalog', () => {
   });
 
   it('registro e inicio de sesión desde el Shell', async () => {
-    await page.goto(`${SHELL}/register`);
-    await page.getByLabel('Email').fill(email);
-    await page.getByLabel('Contraseña').fill(password);
-    await page.getByRole('button', { name: 'Crear cuenta' }).click();
-
-    await page.waitForURL(`${SHELL}/login`);
-    await page.getByText(`Cuenta ${email} creada`).waitFor();
-    await page.getByLabel('Email').fill(email);
-    await page.getByLabel('Contraseña').fill(password);
-    await page.getByRole('button', { name: 'Entrar' }).click();
-
+    // Registro en Keycloak: vuelve al Shell ya con sesión (el Shell nunca ve la contraseña).
+    await registerInBrowser(page, SHELL, { email, password });
+    assert.equal(await page.getByTestId('nav-user').textContent(), email);
+    // Cerrar sesión (end_session de Keycloak) y volver a entrar con el formulario de login.
+    await page.getByRole('button', { name: 'Salir' }).click();
+    await page.getByRole('link', { name: 'Iniciar sesión' }).first().waitFor();
+    await loginInBrowser(page, SHELL, { email, password });
     await page.waitForURL(`${SHELL}/catalog`);
     assert.equal(await page.getByTestId('nav-user').textContent(), email);
   });
@@ -102,7 +99,9 @@ describe('Frontend: Shell + mfe-catalog', () => {
     await fresh.getByRole('link', { name: 'Inicio' }).click();
     await fresh.getByRole('heading', { name: 'Bienvenido a TechStore' }).waitFor();
     await fresh.getByRole('link', { name: 'Iniciar sesión' }).click();
-    await fresh.getByRole('button', { name: 'Entrar' }).waitFor();
+    // El login ya no es un formulario propio: el Shell redirige a Keycloak.
+    await fresh.waitForURL(/\/realms\/techstore\/protocol\/openid-connect\/auth/);
+    await fresh.locator('#kc-login').waitFor();
     await fresh.close();
   });
 });

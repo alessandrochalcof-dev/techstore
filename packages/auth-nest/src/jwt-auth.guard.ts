@@ -5,10 +5,8 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
-import { QUERY_TOKEN_KEY, QUERY_TOKEN_PARAM } from './decorators';
 import { KEYCLOAK_AUTH_OPTIONS, KeycloakAuthOptions } from './options';
 
 /** Usuario autenticado a partir del access token de Keycloak. */
@@ -32,10 +30,7 @@ export type AuthenticatedRequest = Request & { user: AuthUser };
 export class JwtAuthGuard implements CanActivate {
   private readonly keys: JWTVerifyGetKey;
 
-  constructor(
-    @Inject(KEYCLOAK_AUTH_OPTIONS) private readonly options: KeycloakAuthOptions,
-    private readonly reflector: Reflector,
-  ) {
+  constructor(@Inject(KEYCLOAK_AUTH_OPTIONS) private readonly options: KeycloakAuthOptions) {
     this.keys =
       options.keyResolver ??
       createRemoteJWKSet(new URL(options.jwksUri), { cooldownDuration: 30_000 });
@@ -43,7 +38,7 @@ export class JwtAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const token = this.extract(req, context);
+    const token = extractBearer(req);
     if (!token) throw new UnauthorizedException('Token ausente');
     try {
       const { payload } = await jwtVerify(token, this.keys, {
@@ -58,17 +53,6 @@ export class JwtAuthGuard implements CanActivate {
     } catch {
       throw new UnauthorizedException('Token inválido o expirado');
     }
-  }
-
-  private extract(req: Request, context: ExecutionContext): string | undefined {
-    const [scheme, token] = (req.headers.authorization ?? '').split(' ');
-    if (scheme === 'Bearer' && token) return token;
-    const allowQuery = this.reflector.getAllAndOverride<boolean>(QUERY_TOKEN_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    const q = req.query?.[QUERY_TOKEN_PARAM];
-    return allowQuery && typeof q === 'string' && q ? q : undefined;
   }
 }
 
@@ -85,9 +69,15 @@ export function toAuthUser(payload: JWTPayload): AuthUser {
   };
 }
 
+/** Token de `Authorization: Bearer`. Nunca se acepta en la query string (quedaría en logs). */
+function extractBearer(req: Request): string | undefined {
+  const [scheme, token] = (req.headers.authorization ?? '').split(' ');
+  return scheme === 'Bearer' && token ? token : undefined;
+}
+
 /** Token Bearer de la petición (ya validado por JwtAuthGuard), para reenviarlo a otro servicio. */
 export function bearerToken(req: Request): string {
-  const [scheme, token] = (req.headers.authorization ?? '').split(' ');
-  if (scheme !== 'Bearer' || !token) throw new UnauthorizedException('Token ausente');
+  const token = extractBearer(req);
+  if (!token) throw new UnauthorizedException('Token ausente');
   return token;
 }

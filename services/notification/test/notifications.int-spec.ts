@@ -138,15 +138,20 @@ describe('Notification Service (integración: RabbitMQ + Redis con Testcontainer
 
   it('sin token o con token inválido responde 401', async () => {
     expect((await fetch(`${baseUrl}/api/notifications/stream`)).status).toBe(401);
-    expect((await fetch(`${baseUrl}/api/notifications/stream?access_token=x.y.z`)).status).toBe(
+    // Un token válido en la query string no se acepta: solo cabecera Authorization.
+    const valid = await keycloak.token(randomUUID());
+    expect((await fetch(`${baseUrl}/api/notifications/stream?access_token=${valid}`)).status).toBe(
       401,
     );
-    // Token caducado o de otra audiencia: 401 también por query (?access_token).
+    // Token caducado o de otra audiencia en la cabecera: 401.
     for (const bad of [
+      'x.y.z',
       await keycloak.token(randomUUID(), { expiresInSeconds: -120 }),
       await keycloak.token(randomUUID(), { audience: 'account' }),
     ]) {
-      const res = await fetch(`${baseUrl}/api/notifications/stream?access_token=${bad}`);
+      const res = await fetch(`${baseUrl}/api/notifications/stream`, {
+        headers: { Authorization: `Bearer ${bad}` },
+      });
       expect(res.status).toBe(401);
     }
   });
@@ -157,9 +162,9 @@ describe('Notification Service (integración: RabbitMQ + Redis con Testcontainer
     const mine = await openStream(`${baseUrl}/api/notifications/stream`, {
       Authorization: `Bearer ${await tokenFor(user)}`,
     });
-    const theirs = await openStream(
-      `${baseUrl}/api/notifications/stream?access_token=${await tokenFor(other)}`,
-    );
+    const theirs = await openStream(`${baseUrl}/api/notifications/stream`, {
+      Authorization: `Bearer ${await tokenFor(other)}`,
+    });
     expect(mine.res.headers.get('content-type')).toContain('text/event-stream');
     await waitFor(() => mine.events.find((e) => e.event === 'connected'), 'connected');
 

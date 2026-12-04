@@ -82,8 +82,8 @@ services:
               key_claim_name: iss
               claims_to_verify: [exp]
               header_names: [authorization]
-              # EventSource del navegador no envía cabeceras: se admite ?access_token=
-              uri_param_names: [access_token]
+              # Solo cabecera: el navegador usa fetch-event-source con Authorization: Bearer.
+              uri_param_names: []
 
   # Demostración gRPC: Kong proxifica HTTP/2 (puerto 9080) hacia Inventory. Solo se expone
   # CheckStock (lectura); Reserve/Release quedan internos, los usa la saga por eventos.

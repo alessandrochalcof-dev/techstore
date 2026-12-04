@@ -83,8 +83,8 @@ curl -i localhost:8000/api/auth/me                                    # 401 (lo 
   como para los servicios, que leen la JWKS por la red interna (`http://keycloak:8080`).
 - Kong valida firma RS256, `iss` (consumer) y `exp` con la clave pública del realm, que su
   entrypoint descarga de Keycloak al arrancar. Si se rota la clave del realm, reinicia Kong.
-- `packages/auth-nest` (`KeycloakAuthModule`, `JwtAuthGuard`, `RolesGuard`, `@Roles`,
-  `@AllowQueryToken`) y `packages/auth-go` (`Validator.Require(roles...)`) validan el token en
+- `packages/auth-nest` (`KeycloakAuthModule`, `JwtAuthGuard`, `RolesGuard`, `@Roles`)
+  y `packages/auth-go` (`Validator.Require(roles...)`) validan el token en
   los servicios contra la JWKS (firma, `iss`, `aud`, `exp`, roles de `realm_access`).
 - **Usuario = `sub` de Keycloak**: `orders.user_id`, `payments.user_id`, el `userId` de los eventos
   y el stream SSE usan el `sub` del token. Los usuarios de prueba tienen `sub` fijos en el realm
@@ -96,8 +96,11 @@ curl -i localhost:8000/api/auth/me                                    # 401 (lo 
 - Pruebas: las unitarias y de integración firman tokens RS256 con una llave de test y su JWKS local
   (`@techstore/auth-nest/testing`, `authgo/authtest`); las e2e piden tokens reales a Keycloak con
   el cliente `techstore-tests`.
-- **Estado de la migración**: el Shell aún usa el login anterior (se migra a OIDC + PKCE en el
-  siguiente paso); hasta entonces fallan las e2e de navegador.
+- **Login en el navegador**: el Shell usa `oidc-client-ts` (Authorization Code + PKCE, cliente
+  público `techstore-web`). `/login` y `/register` redirigen a los formularios de Keycloak: React
+  nunca ve la contraseña. El token vive **solo en memoria**, se renueva en silencio
+  (`/auth/silent-callback`, iframe con la sesión de Keycloak) y al recargar la página se recupera
+  con un `signinSilent`. Los remotes lo leen del store de sesión (`@techstore/session`).
 
 ## Catálogo vía Kong
 
@@ -142,9 +145,12 @@ curl localhost:8000/api/orders/<id> -H "Authorization: Bearer $TOKEN"
 ### Notificaciones en tiempo real (SSE)
 
 ```bash
-curl -N "localhost:8000/api/notifications/stream?access_token=$TOKEN"
-# o con cabecera: curl -N localhost:8000/api/notifications/stream -H "Authorization: Bearer $TOKEN"
+curl -N localhost:8000/api/notifications/stream -H "Authorization: Bearer $TOKEN"
 ```
+
+El token va **solo en la cabecera** `Authorization` (Kong y Notification rechazan `?access_token=`,
+que quedaría en logs e historial). Como `EventSource` no admite cabeceras, `mfe-orders` usa
+`@microsoft/fetch-event-source`, que reconecta con backoff y renueva el token ante un 401.
 
 Eventos: `connected`, `order-status` (`{orderId, status, reason?}`) y `heartbeat` cada 15 s.
 
@@ -163,10 +169,10 @@ Kong solo publica `CheckStock` (puerto 9080, HTTP/2); `ReserveStock`/`ReleaseSto
 
 ## Frontend: microfrontends (Module Federation)
 
-Abre http://localhost:3000. El **Shell** (host) tiene el layout, la navegación, login/registro y la
-sesión (Zustand, persistida en `localStorage`). Su cliente HTTP solo habla con Kong (`:8000`): ante
-un 401 renueva el access token con `POST /api/auth/refresh` (una sola renovación aunque fallen
-varias peticiones a la vez), reintenta una vez y, si el refresh falla, cierra la sesión.
+Abre http://localhost:3000. El **Shell** (host) tiene el layout, la navegación, el login OIDC con
+Keycloak y la sesión (Zustand, token solo en memoria). Su cliente HTTP solo habla con Kong
+(`:8000`): ante un 401 renueva el token en silencio con Keycloak (una sola renovación aunque fallen
+varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión.
 
 - `apps/mfe-catalog` es un remote que expone `./App` (listado con búsqueda, filtro por categoría y
   paginación en la URL, y detalle; TanStack Query). El Shell lo carga en runtime con `lazy` al
@@ -275,7 +281,8 @@ docker compose --env-file .env -f infra/docker-compose.yml up -d --wait --scale 
 make load RATE=4 DURATION=2m
 ```
 
-- k6 corre en un contenedor (`grafana/k6`) dentro de la red del compose. Por defecto paga con
+- k6 corre en un contenedor (`grafana/k6`) dentro de la red del compose y en `setup()` pide un
+  token a Keycloak (cliente `techstore-tests`, usuario `CUSTOMER_EMAIL` del `.env`). Por defecto paga con
   `tok_chargeDeclined`: cada pedido recorre la saga completa pero termina compensando, así que la
   prueba **no agota el stock**. `PAYMENT_TOKEN=tok_visa` para pedidos confirmados.
 - Kong limita a `GLOBAL_RATE_LIMIT_PER_MINUTE` (300) por IP: con más de 5 pedidos/s llegan 429.

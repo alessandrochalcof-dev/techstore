@@ -1,8 +1,8 @@
-import { useSession } from '@techstore/session';
+import { logout, useSession } from '@techstore/session';
 import { Button } from '@techstore/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import { useCartCount } from './useCartCount';
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -12,17 +12,15 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
 
 export function Navbar() {
   const user = useSession((s) => s.user);
-  const logout = useSession((s) => s.logout);
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const cartCount = useCartCount();
   const [open, setOpen] = useState(false);
 
+  // Cierra la sesión también en Keycloak (end_session) y vuelve a la portada.
   const onLogout = () => {
-    logout();
     queryClient.clear();
     setOpen(false);
-    navigate('/');
+    void logout();
   };
   const close = () => setOpen(false);
 

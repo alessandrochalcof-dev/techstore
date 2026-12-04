@@ -5,6 +5,8 @@ const { DefinePlugin, container } = require('webpack');
 const deps = require('./package.json').dependencies;
 
 const API_URL = process.env.API_URL ?? 'http://localhost:8000/api';
+const KEYCLOAK_REALM_URL =
+  process.env.KEYCLOAK_REALM_URL ?? 'http://localhost:8180/realms/techstore';
 const MFE_CATALOG_URL = process.env.MFE_CATALOG_URL ?? 'http://localhost:3001';
 const MFE_CART_URL = process.env.MFE_CART_URL ?? 'http://localhost:3002';
 const MFE_ORDERS_URL = process.env.MFE_ORDERS_URL ?? 'http://localhost:3003';
@@ -52,7 +54,10 @@ module.exports = (_env, argv) => ({
         '@techstore/session': { singleton: true, requiredVersion: false },
       },
     }),
-    new DefinePlugin({ __API_URL__: JSON.stringify(API_URL) }),
+    new DefinePlugin({
+      __API_URL__: JSON.stringify(API_URL),
+      __KEYCLOAK_REALM_URL__: JSON.stringify(KEYCLOAK_REALM_URL),
+    }),
     new HtmlWebpackPlugin({ template: './public/index.html', title: 'TechStore' }),
   ],
   devServer: { port: 3000, historyApiFallback: true },

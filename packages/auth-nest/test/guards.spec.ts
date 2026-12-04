@@ -4,7 +4,7 @@ import { Reflector } from '@nestjs/core';
 import { SignJWT, exportJWK, generateKeyPair, type KeyLike } from 'jose';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { JwtAuthGuard, KeycloakAuthOptions, QUERY_TOKEN_KEY, ROLES_KEY, RolesGuard } from '../src';
+import { JwtAuthGuard, KeycloakAuthOptions, ROLES_KEY, RolesGuard } from '../src';
 
 const ISSUER = 'http://localhost:8180/realms/techstore';
 const AUDIENCE = 'techstore-api';
@@ -65,7 +65,7 @@ beforeAll(async () => {
 afterAll(() => new Promise((r) => server.close(r)));
 
 describe('JwtAuthGuard (Keycloak, RS256 + JWKS)', () => {
-  const guard = () => new JwtAuthGuard(options, new Reflector());
+  const guard = () => new JwtAuthGuard(options);
 
   it('acepta un token válido y expone sub, email y roles del realm', async () => {
     const req: Record<string, unknown> = bearer(await token({ roles: ['customer', 'admin'] }));
@@ -119,13 +119,9 @@ describe('JwtAuthGuard (Keycloak, RS256 + JWKS)', () => {
     );
   });
 
-  it('el token por query solo se acepta en rutas con @AllowQueryToken (SSE)', async () => {
-    const t = await token();
-    const req = { headers: {}, query: { access_token: t } };
+  it('nunca acepta el token en la query string', async () => {
+    const req = { headers: {}, query: { access_token: await token() } };
     await expect(guard().canActivate(context(req))).rejects.toBeInstanceOf(UnauthorizedException);
-    await expect(guard().canActivate(context(req, { [QUERY_TOKEN_KEY]: true }))).resolves.toBe(
-      true,
-    );
   });
 });
 

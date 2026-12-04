@@ -286,6 +286,7 @@ services:
         MFE_CATALOG_URL: ${PUBLIC_MFE_CATALOG_URL:-http://localhost:3001}
         MFE_CART_URL: ${PUBLIC_MFE_CART_URL:-http://localhost:3002}
         MFE_ORDERS_URL: ${PUBLIC_MFE_ORDERS_URL:-http://localhost:3003}
+        KEYCLOAK_REALM_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
     ports: ['${SHELL_PORT:-3000}:80']
     depends_on:
       kong: { condition: service_healthy }

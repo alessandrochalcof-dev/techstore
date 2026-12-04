@@ -33,10 +33,11 @@ async function waitFor(fn, what, timeoutMs = 30000) {
   throw new Error(`Timeout esperando: ${what}`);
 }
 
-/** Abre el stream SSE (token por query, como EventSource) y acumula los eventos. */
+/** Abre el stream SSE con el Bearer en la cabecera (como fetch-event-source) y acumula los eventos. */
 async function openStream(token) {
   const controller = new AbortController();
-  const res = await fetch(`${API}/notifications/stream?access_token=${token}`, {
+  const res = await fetch(`${API}/notifications/stream`, {
+    headers: { Authorization: `Bearer ${token}` },
     signal: controller.signal,
   });
   assert.equal(res.status, 200);
@@ -174,8 +175,9 @@ describe('Saga Comprar (end-to-end vía Kong)', () => {
     );
   });
 
-  it('el stream SSE exige JWT', async () => {
-    const res = await fetch(`${API}/notifications/stream`);
+  it('el stream SSE exige JWT en la cabecera (nunca por query string)', async () => {
+    assert.equal((await fetch(`${API}/notifications/stream`)).status, 401);
+    const res = await fetch(`${API}/notifications/stream?access_token=${token}`);
     assert.equal(res.status, 401);
   });
 });

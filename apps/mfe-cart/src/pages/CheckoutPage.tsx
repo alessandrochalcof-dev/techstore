@@ -24,7 +24,7 @@ export function CheckoutPage() {
   const items = useCart();
   const base = useBasePath();
   const navigate = useNavigate();
-  const loggedIn = useSession((s) => s.tokens !== null);
+  const loggedIn = useSession((s) => s.status === 'authenticated');
   const [form, setForm] = useState<CheckoutForm>(emptyCheckout);
   const [errors, setErrors] = useState<CheckoutErrors>({});
   const [submitted, setSubmitted] = useState(false);
