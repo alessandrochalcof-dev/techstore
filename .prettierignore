@@ -4,3 +4,4 @@ pnpm-lock.yaml
 coverage
 .turbo
 CLAUDE.md
+gateway/kong.yml

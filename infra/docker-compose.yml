@@ -48,6 +48,62 @@ services:
       retries: 20
     networks: [techstore]
 
+  auth:
+    build:
+      context: ..
+      dockerfile: services/auth/Dockerfile
+    environment:
+      PORT: 3000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:?}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: auth_db
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?}
+      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-900}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-604800}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [techstore]
+
+  kong:
+    image: kong:3.9
+    entrypoint: ['/bin/sh', '/kong/docker-entrypoint.sh']
+    environment:
+      KONG_DATABASE: 'off'
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_STATUS_LISTEN: 0.0.0.0:8100
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: notice
+      KONG_TRUSTED_IPS: 0.0.0.0/0,::/0
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
+      GLOBAL_RATE_LIMIT_PER_MINUTE: ${GLOBAL_RATE_LIMIT_PER_MINUTE:-300}
+    volumes:
+      - ../gateway:/kong:ro
+    ports:
+      - '${KONG_PORT:-8000}:8000'
+      - '127.0.0.1:${KONG_ADMIN_PORT:-8001}:8001'
+    healthcheck:
+      test: ['CMD', 'kong', 'health']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      auth: { condition: service_healthy }
+    networks: [techstore]
+
 volumes:
   pg_data:
   rabbitmq_data:

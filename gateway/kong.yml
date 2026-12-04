@@ -1,0 +1,55 @@
+_format_version: '3.0'
+_transform: true
+
+# Kong DB-less. Los marcadores de variables se sustituyen al arrancar el contenedor
+# (gateway/docker-entrypoint.sh) con variables de entorno: aquí no hay secretos.
+
+services:
+  - name: auth-service
+    url: http://auth:3000
+    connect_timeout: 5000
+    read_timeout: 15000
+    routes:
+      # Públicas: registro, login, refresh y Swagger.
+      - name: auth-public
+        paths: ['/api/auth']
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config: { minute: ${AUTH_RATE_LIMIT_PER_MINUTE}, policy: local, limit_by: ip }
+      # Protegidas: el plugin jwt valida firma, exp e issuer antes de llegar al servicio.
+      - name: auth-protected
+        paths: ['/api/auth/me', '/api/auth/users']
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify: [exp]
+              header_names: [authorization]
+              uri_param_names: []
+
+consumers:
+  - username: techstore-auth
+    jwt_secrets:
+      - key: ${JWT_ISSUER}
+        algorithm: HS256
+        secret: ${JWT_SECRET}
+
+plugins:
+  - name: correlation-id
+    config: { header_name: X-Correlation-ID, generator: uuid#counter, echo_downstream: true }
+  - name: cors
+    config:
+      origins: [${CORS_ORIGINS}]
+      methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+      headers: [Accept, Authorization, Content-Type, X-Correlation-ID]
+      exposed_headers: [X-Correlation-ID]
+      credentials: true
+      max_age: 3600
+  - name: rate-limiting
+    config: { minute: ${GLOBAL_RATE_LIMIT_PER_MINUTE}, policy: local, limit_by: ip }
+  - name: request-size-limiting
+    config: { allowed_payload_size: 1, size_unit: megabytes }
+  - name: prometheus
+    config: { status_code_metrics: true, latency_metrics: true }

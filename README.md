@@ -26,15 +26,32 @@ make check-dbs         # lista las 5 bases: auth_db, catalog_db, inventory_db, o
 | RabbitMQ Management | http://localhost:15672 (usuario del `.env`) |
 | Redis               | `localhost:6379`                            |
 
+## Auth vía API Gateway (Kong, puerto 8000)
+
+```bash
+curl -X POST localhost:8000/api/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"ana@techstore.dev","password":"Secreta123!"}'
+curl -X POST localhost:8000/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"ana@techstore.dev","password":"Secreta123!"}'      # → accessToken, refreshToken
+curl localhost:8000/api/auth/me -H "Authorization: Bearer <accessToken>"
+curl -X POST localhost:8000/api/auth/refresh -H 'Content-Type: application/json' \
+  -d '{"refreshToken":"<refreshToken>"}'
+```
+
+- Sin token, `/api/auth/me` responde **401** (lo corta Kong). `/api/auth/users` exige rol `admin` (**403** para customers).
+- Rate limit: 20 req/min por IP en `/api/auth/*` y 300 req/min global → **429**.
+- `make seed` crea el admin con `ADMIN_EMAIL` / `ADMIN_PASSWORD` del `.env`.
+- Swagger: http://localhost:8000/api/auth/docs · Health: `GET /health` dentro de la red de Docker.
+
 ## Comandos
 
-| Comando     | Qué hace                                         |
-| ----------- | ------------------------------------------------ |
-| `make up`   | Levanta la infraestructura en segundo plano      |
-| `make down` | Detiene los contenedores (conserva volúmenes)    |
-| `make test` | Instala dependencias y corre las pruebas (Turbo) |
-| `make seed` | Carga datos de ejemplo                           |
-| `make logs` | Sigue los logs de todos los contenedores         |
+| Comando     | Qué hace                                                             |
+| ----------- | -------------------------------------------------------------------- |
+| `make up`   | Levanta la infraestructura en segundo plano                          |
+| `make down` | Detiene los contenedores (conserva volúmenes)                        |
+| `make test` | Pruebas unitarias (Turbo) + integración de auth (requiere `make up`) |
+| `make seed` | Crea el usuario admin                                                |
+| `make logs` | Sigue los logs de todos los contenedores                             |
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
 Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml down -v` y `make up`.

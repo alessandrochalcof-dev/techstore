@@ -6,17 +6,19 @@ COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 	cp .env.example .env
 
 up: .env
-	$(COMPOSE) up -d --wait
+	$(COMPOSE) up -d --build --wait
 
 down:
 	$(COMPOSE) down
 
+# Unitarias de todo el monorepo + integración (requiere `make up`).
 test:
 	pnpm install --frozen-lockfile
 	pnpm turbo run test
+	set -a && . ./.env && set +a && pnpm --filter @techstore/auth test:e2e
 
 seed: .env
-	@echo "Aún no hay datos que sembrar: cada servicio añadirá su seed en su fase."
+	$(COMPOSE) exec -T auth node dist/seed.js
 
 logs:
 	$(COMPOSE) logs -f --tail=100
