@@ -53,12 +53,16 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
     ports:
-      - '${RABBITMQ_PORT:-5672}:5672'
+      - '${RABBITMQ_TLS_PORT:-5671}:5671'
       - '${RABBITMQ_MGMT_PORT:-15672}:15672'
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
       # management (UI en :15672) + prometheus (métricas por cola en :15692, solo red interna)
       - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-tls.conf:ro
+      - ./certs/ca.crt:/etc/rabbitmq/tls/ca.crt:ro
+      - ./certs/rabbitmq/tls.crt:/etc/rabbitmq/tls/tls.crt:ro
+      - ./certs/rabbitmq/tls.key:/etc/rabbitmq/tls/tls.key:ro
     healthcheck:
       test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
       interval: 10s
@@ -154,6 +158,8 @@ services:
     restart: unless-stopped
     environment:
       <<: [*otel, *keycloak-auth, *postgres-tls]
+      # Go valida TLS (amqps) con este pool de CAs en lugar del del sistema.
+      SSL_CERT_FILE: /etc/techstore/tls/ca.crt
       GRPC_PORT: 50051
       HTTP_PORT: 8081
       DB_HOST: postgres
@@ -161,7 +167,7 @@ services:
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: inventory_db
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS: ${INVENTORY_RETRY_DELAYS:-1s,5s,25s}
       CATALOG_URL: http://catalog:8080
@@ -187,7 +193,7 @@ services:
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: orders_db
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${ORDER_RETRY_DELAYS_MS:-1000,5000,25000}
       OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
@@ -216,7 +222,7 @@ services:
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: payments_db
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${PAYMENT_RETRY_DELAYS_MS:-1000,5000,25000}
       OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
@@ -237,7 +243,7 @@ services:
     environment:
       <<: [*otel, *keycloak-auth, *node-ca]
       PORT: 3000
-      AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
+      AMQP_URL: amqps://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5671
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${NOTIFICATION_RETRY_DELAYS_MS:-1000,5000,25000}
       REDIS_URL: redis://redis:6379

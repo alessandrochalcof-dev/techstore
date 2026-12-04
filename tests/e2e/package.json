@@ -15,6 +15,7 @@
     "@grpc/grpc-js": "^1.12.5",
     "@grpc/proto-loader": "^0.7.13",
     "@techstore/contracts": "workspace:*",
+    "amqplib": "^0.10.5",
     "pg": "^8.13.1",
     "playwright": "1.63.0"
   }

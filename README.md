@@ -53,7 +53,7 @@ Los crea Keycloak al importar `infra/keycloak/realm-techstore.json` con `ADMIN_*
 | Prometheus              | http://localhost:9090                                                   |
 | **RabbitMQ Management** | http://localhost:15672 (`RABBITMQ_*` del `.env`)                        |
 | PostgreSQL 16           | `localhost:5432`                                                        |
-| RabbitMQ (AMQP)         | `localhost:5672`                                                        |
+| RabbitMQ (AMQPS)        | `localhost:5671` (solo TLS, valida con `infra/certs/ca.crt`)            |
 | Redis                   | `localhost:6379`                                                        |
 
 Los microservicios no publican puertos: solo se llega a ellos a través de Kong. Arquitectura,
@@ -109,12 +109,14 @@ del servicio y `localhost`). Las llaves privadas no se versionan. Cada contenedo
 conexión TLS monta solo `ca.crt` en `/etc/techstore/tls/ca.crt` (Node: `NODE_EXTRA_CA_CERTS`).
 Nunca se desactiva la verificación (`rejectUnauthorized: false`, `InsecureSkipVerify`).
 
-| Salto                             | Cómo                                                                                                                                                                                       |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Servicios / Keycloak → PostgreSQL | `ssl=on` (TLS ≥ 1.2); `pg_hba.conf` rechaza toda conexión TCP sin TLS (`hostnossl … reject`). Clientes con `sslmode=verify-full` (`DB_SSLMODE`, `DB_SSLROOTCERT`; JDBC de Keycloak igual). |
+| Salto                             | Cómo                                                                                                                                                                                          |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Servicios / Keycloak → PostgreSQL | `ssl=on` (TLS ≥ 1.2); `pg_hba.conf` rechaza toda conexión TCP sin TLS (`hostnossl … reject`). Clientes con `sslmode=verify-full` (`DB_SSLMODE`, `DB_SSLROOTCERT`; JDBC de Keycloak igual).    |
+| Servicios → RabbitMQ              | Solo listener `amqps` en 5671 (TLS 1.2/1.3); el TCP en claro (5672) está desactivado. Node (amqplib) valida con `NODE_EXTRA_CA_CERTS` y el nombre del host; Go (amqp091) con `SSL_CERT_FILE`. |
 
 Comprobación: `pnpm --filter @techstore/e2e e2e:tls` (con la CA conecta; sin TLS o con otra CA,
-falla) y `SELECT ssl, version FROM pg_stat_ssl` dentro de Postgres.
+falla), `SELECT ssl, version FROM pg_stat_ssl` en Postgres y `rabbitmqctl list_connections name ssl
+ssl_protocol` en RabbitMQ.
 
 ## Catálogo vía Kong
 

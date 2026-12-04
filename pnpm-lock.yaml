@@ -718,6 +718,9 @@ importers:
       '@techstore/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      amqplib:
+        specifier: ^0.10.5
+        version: 0.10.9
       pg:
         specifier: ^8.13.1
         version: 8.23.1
