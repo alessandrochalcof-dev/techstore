@@ -2,7 +2,9 @@
 # Contexto de build: raíz del monorepo (ver infra/docker-compose.yml).
 
 FROM golang:1.26-alpine AS build
-WORKDIR /src
+# Se respeta la estructura del monorepo: go.mod usa `replace` hacia ../../packages/auth-go.
+WORKDIR /src/services/inventory
+COPY packages/auth-go/ /src/packages/auth-go/
 COPY services/inventory/go.mod services/inventory/go.sum ./
 # `extra_ca` (opcional): CA adicional para redes con proxy TLS corporativo.
 RUN --mount=type=cache,target=/go/pkg/mod \

@@ -1,14 +1,10 @@
-import {
-  JwtGuardOptions,
-  MessagingOptions,
-  jwtGuardOptionsFromEnv,
-  messagingOptionsFromEnv,
-} from '@techstore/nest-common';
+import { KeycloakAuthOptions, keycloakAuthOptionsFromEnv } from '@techstore/auth-nest';
+import { MessagingOptions, messagingOptionsFromEnv } from '@techstore/nest-common';
 
 export interface AppConfig {
   port: number;
   db: { host: string; port: number; user: string; password: string; name: string };
-  jwt: JwtGuardOptions;
+  auth: KeycloakAuthOptions;
   messaging: MessagingOptions;
   inventoryGrpcUrl: string;
   catalogUrl: string;
@@ -30,7 +26,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       password: required(env, 'DB_PASSWORD'),
       name: required(env, 'DB_NAME'),
     },
-    jwt: jwtGuardOptionsFromEnv(env),
+    auth: keycloakAuthOptionsFromEnv(env),
     messaging: messagingOptionsFromEnv(env, true),
     inventoryGrpcUrl: required(env, 'INVENTORY_GRPC_URL'),
     catalogUrl: required(env, 'CATALOG_URL'),

@@ -1,30 +1,25 @@
-import { useMutation } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
-import { authApi, type Credentials } from '../api/client';
-import { AuthForm } from '../components/AuthForm';
+import { register } from '@techstore/session';
+import { Button, Card } from '@techstore/ui';
+import { useEffect, useState } from 'react';
 
+/** El registro también ocurre en Keycloak (prompt=create); al terminar vuelve con sesión. */
 export function RegisterPage() {
-  const navigate = useNavigate();
-  const register = useMutation({
-    mutationFn: (c: Credentials) => authApi.register(c),
-    onSuccess: (user) => navigate('/login', { state: { registered: user.email } }),
-  });
+  const [error, setError] = useState<string | null>(null);
+  const start = () => register('/catalog').catch((e: Error) => setError(e.message));
+
+  useEffect(() => {
+    void start();
+  }, []);
 
   return (
-    <AuthForm
-      title="Crear cuenta"
-      submitLabel="Crear cuenta"
-      pending={register.isPending}
-      error={register.error?.message ?? null}
-      onSubmit={(c) => register.mutate(c)}
-      footer={
-        <p className="text-sm text-slate-600">
-          ¿Ya tienes cuenta?{' '}
-          <Link to="/login" className="font-medium text-indigo-600 hover:underline">
-            Inicia sesión
-          </Link>
-        </p>
-      }
-    />
+    <Card title="Crear cuenta" className="mx-auto max-w-md">
+      <p className="text-sm text-slate-600">Te llevamos al registro seguro de TechStore…</p>
+      {error && (
+        <p className="mt-2 text-sm text-red-600">No se pudo contactar con Keycloak: {error}</p>
+      )}
+      <Button className="mt-4" onClick={() => void start()}>
+        Ir al registro
+      </Button>
+    </Card>
   );
 }

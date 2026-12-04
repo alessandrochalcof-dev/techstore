@@ -4,3 +4,5 @@
 **/.turbo
 .git
 .env
+infra/certs
+**/*.key

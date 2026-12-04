@@ -113,8 +113,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build
       - run: pnpm --filter @techstore/e2e exec playwright install --with-deps chromium
-      - name: Integración de auth (Postgres del stack)
-        run: set -a && . ./.env && set +a && pnpm --filter @techstore/auth test:e2e
       - run: make e2e
       - name: Carga corta con k6
         run: make load DURATION=20s

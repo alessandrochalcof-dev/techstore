@@ -1,4 +1,5 @@
 declare const __API_URL__: string;
+declare const __KEYCLOAK_REALM_URL__: string;
 
 declare module 'mfeCatalog/App' {
   import type { ComponentType } from 'react';

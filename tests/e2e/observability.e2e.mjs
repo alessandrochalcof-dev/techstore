@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { keycloakToken } from './keycloak.mjs';
 import { productInStock } from './stock.mjs';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:8000/api';
@@ -15,8 +16,6 @@ const GRAFANA =
 const GRAFANA_AUTH = `Basic ${Buffer.from(
   `${process.env.GRAFANA_ADMIN_USER ?? 'admin'}:${process.env.GRAFANA_ADMIN_PASSWORD ?? 'change_me_grafana'}`,
 ).toString('base64')}`;
-const EMAIL = process.env.CUSTOMER_EMAIL ?? 'cliente@techstore.dev';
-const PASSWORD = process.env.CUSTOMER_PASSWORD ?? 'change_me_cliente';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 async function json(url, init) {
@@ -45,18 +44,14 @@ describe('Observabilidad tras una compra', () => {
   let orderId;
 
   before(async () => {
-    const login = await json(`${API}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
-    });
+    const accessToken = await keycloakToken();
     const product = await productInStock({ min: 1 });
     // El cliente inicia la traza (W3C traceparent); Kong la continúa y la propaga.
     const res = await fetch(`${API}/orders`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${login.accessToken}`,
+        Authorization: `Bearer ${accessToken}`,
         traceparent: `00-${traceId}-${randomBytes(8).toString('hex')}-01`,
       },
       body: JSON.stringify({ items: [{ productId: product.id, quantity: 1 }] }),

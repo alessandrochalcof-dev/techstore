@@ -7,5 +7,6 @@ export {
   type BrowserEventName,
   type CartItemAddedDetail,
 } from './events';
-export { ApiError, createApiClient, type RequestOptions, type Tokens } from './http';
-export { useSession, type SessionUser } from './store';
+export { configureAuth, login, logout, register, renewSession, type AuthActions } from './auth';
+export { ApiError, createApiClient, type RequestOptions } from './http';
+export { useSession, type SessionStatus, type SessionUser } from './store';

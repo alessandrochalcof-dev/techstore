@@ -1,9 +1,21 @@
+import { apiRequest, useSession } from '@techstore/session';
 import { Card } from '@techstore/ui';
 import { useQuery } from '@tanstack/react-query';
-import { authApi } from '../api/client';
+
+/** Perfil OIDC (userinfo de Keycloak vía Kong). */
+interface UserInfo {
+  sub: string;
+  email: string;
+  name?: string;
+}
 
 export function AccountPage() {
-  const me = useQuery({ queryKey: ['auth', 'me'], queryFn: authApi.me });
+  const roles = useSession((s) => s.user?.roles ?? []);
+  const me = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: () => apiRequest<UserInfo>('/auth/me'),
+  });
+  const visible = roles.filter((r) => r === 'admin' || r === 'customer');
   return (
     <Card title="Mi cuenta" className="max-w-md">
       {me.isPending && <p className="text-sm text-slate-500">Cargando…</p>}
@@ -14,10 +26,14 @@ export function AccountPage() {
           <dd className="col-span-2" data-testid="account-email">
             {me.data.email}
           </dd>
-          <dt className="text-slate-500">Rol</dt>
-          <dd className="col-span-2">{me.data.role}</dd>
-          <dt className="text-slate-500">Alta</dt>
-          <dd className="col-span-2">{new Date(me.data.createdAt).toLocaleString('es-PE')}</dd>
+          {me.data.name && (
+            <>
+              <dt className="text-slate-500">Nombre</dt>
+              <dd className="col-span-2">{me.data.name}</dd>
+            </>
+          )}
+          <dt className="text-slate-500">Roles</dt>
+          <dd className="col-span-2">{visible.join(', ')}</dd>
         </dl>
       )}
     </Card>

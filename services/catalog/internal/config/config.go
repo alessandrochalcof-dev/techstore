@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/techstore/authgo"
 )
 
 type Config struct {
@@ -13,10 +15,10 @@ type Config struct {
 	DatabaseURL string
 	RedisAddr   string
 	RedisPass   string
-	JWTSecret   string
-	JWTIssuer   string
-	CacheTTL    time.Duration
-	LogLevel    string
+	// Validación de tokens de Keycloak (KEYCLOAK_JWKS_URL, KEYCLOAK_ISSUER, KEYCLOAK_AUDIENCE).
+	Auth     authgo.Config
+	CacheTTL time.Duration
+	LogLevel string
 }
 
 func Load() (Config, error) {
@@ -24,8 +26,6 @@ func Load() (Config, error) {
 		Port:      getenv("PORT", "8080"),
 		RedisAddr: getenv("REDIS_ADDR", "localhost:6379"),
 		RedisPass: os.Getenv("REDIS_PASSWORD"),
-		JWTSecret: os.Getenv("JWT_SECRET"),
-		JWTIssuer: getenv("JWT_ISSUER", "techstore-auth"),
 		LogLevel:  getenv("LOG_LEVEL", "info"),
 	}
 	ttl, err := strconv.Atoi(getenv("CACHE_TTL_SECONDS", "300"))
@@ -42,8 +42,8 @@ func Load() (Config, error) {
 		}
 		c.DatabaseURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, pass, host, getenv("DB_PORT", "5432"), name)
 	}
-	if c.JWTSecret == "" {
-		return c, fmt.Errorf("falta JWT_SECRET")
+	if c.Auth, err = authgo.ConfigFromEnv(); err != nil {
+		return c, err
 	}
 	return c, nil
 }

@@ -18,8 +18,13 @@ import (
 	tcrabbit "github.com/testcontainers/testcontainers-go/modules/rabbitmq"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+
+	"github.com/techstore/authgo/authtest"
 
 	inventoryv1 "github.com/techstore/inventory/gen/inventory/v1"
 	"github.com/techstore/inventory/internal/database"
@@ -75,7 +80,9 @@ func TestInventoryIntegration(t *testing.T) {
 
 	// --- gRPC sobre bufconn contra la BD real ---
 	lis := bufconn.Listen(1 << 20)
-	gs := grpc.NewServer()
+	// Igual que en producción: cada llamada exige un token de Keycloak (aquí, RS256 de test).
+	kc := authtest.Start(t)
+	gs := grpc.NewServer(grpc.UnaryInterceptor(grpcserver.AuthInterceptor(kc.Validator(t))))
 	inventoryv1.RegisterInventoryServiceServer(gs, grpcserver.New(store, log))
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
@@ -88,7 +95,15 @@ func TestInventoryIntegration(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	client := inventoryv1.NewInventoryServiceClient(conn)
 
+	t.Run("gRPC sin token responde Unauthenticated", func(t *testing.T) {
+		_, err := client.CheckStock(ctx, &inventoryv1.CheckStockRequest{Items: []*inventoryv1.StockItem{{ProductId: phone, Quantity: 1}}})
+		if status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("se esperaba Unauthenticated, llegó %v", err)
+		}
+	})
+
 	t.Run("gRPC CheckStock/ReserveStock/ReleaseStock", func(t *testing.T) {
+		ctx := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+kc.Token(t, "order-user", "customer"))
 		res, err := client.CheckStock(ctx, &inventoryv1.CheckStockRequest{Items: []*inventoryv1.StockItem{
 			{ProductId: laptop, Quantity: 2}, {ProductId: phone, Quantity: 1}}})
 		if err != nil || !res.Available {

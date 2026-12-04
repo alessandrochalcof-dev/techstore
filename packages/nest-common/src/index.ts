@@ -1,6 +1,5 @@
 export * from './options';
 export * from './modules';
-export * from './auth/jwt-auth.guard';
 export * from './messaging/envelope';
 export * from './messaging/retry';
 export * from './messaging/rabbitmq.service';

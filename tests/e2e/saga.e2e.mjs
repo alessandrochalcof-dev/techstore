@@ -2,11 +2,10 @@
 // siempre a través de Kong: REST en :8000, SSE en /api/notifications/stream y gRPC en :9080.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { inventoryClient, productInStock } from './stock.mjs';
+import { keycloakToken } from './keycloak.mjs';
+import { authMetadata, inventoryClient, productInStock } from './stock.mjs';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:8000/api';
-const EMAIL = process.env.CUSTOMER_EMAIL ?? 'cliente@techstore.dev';
-const PASSWORD = process.env.CUSTOMER_PASSWORD ?? 'change_me_cliente';
 const MAX_AMOUNT = Number(process.env.PAYMENT_MAX_AMOUNT_CENTS ?? 500000);
 
 // --- utilidades -------------------------------------------------------------------------
@@ -34,10 +33,11 @@ async function waitFor(fn, what, timeoutMs = 30000) {
   throw new Error(`Timeout esperando: ${what}`);
 }
 
-/** Abre el stream SSE (token por query, como EventSource) y acumula los eventos. */
+/** Abre el stream SSE con el Bearer en la cabecera (como fetch-event-source) y acumula los eventos. */
 async function openStream(token) {
   const controller = new AbortController();
-  const res = await fetch(`${API}/notifications/stream?access_token=${token}`, {
+  const res = await fetch(`${API}/notifications/stream`, {
+    headers: { Authorization: `Bearer ${token}` },
     signal: controller.signal,
   });
   assert.equal(res.status, 200);
@@ -80,12 +80,14 @@ describe('Saga Comprar (end-to-end vía Kong)', () => {
   let inventory;
   const products = {};
 
-  const available = (productId) =>
-    new Promise((resolve, reject) =>
-      inventory.CheckStock({ items: [{ productId, quantity: 1 }] }, (err, res) =>
+  const available = async (productId) => {
+    const md = await authMetadata();
+    return new Promise((resolve, reject) =>
+      inventory.CheckStock({ items: [{ productId, quantity: 1 }] }, md, (err, res) =>
         err ? reject(err) : resolve(res.items[0].available),
       ),
     );
+  };
 
   const order = async (items, paymentToken) => {
     const res = await api('/orders', { token, body: { items, paymentToken } });
@@ -109,9 +111,8 @@ describe('Saga Comprar (end-to-end vía Kong)', () => {
     }, `${count} eventos SSE del pedido ${orderId}`);
 
   before(async () => {
-    const login = await api('/auth/login', { body: { email: EMAIL, password: PASSWORD } });
-    assert.equal(login.status, 200, 'login del cliente de seed (¿ejecutaste make seed?)');
-    token = login.body.accessToken;
+    // Token real de Keycloak del cliente de prueba del realm.
+    token = await keycloakToken();
     // El pedido feliz descuenta stock: se usa el producto con más unidades disponibles.
     products.mouse = await productInStock({ min: 1 });
     for (const [key, q] of [
@@ -174,8 +175,9 @@ describe('Saga Comprar (end-to-end vía Kong)', () => {
     );
   });
 
-  it('el stream SSE exige JWT', async () => {
-    const res = await fetch(`${API}/notifications/stream`);
+  it('el stream SSE exige JWT en la cabecera (nunca por query string)', async () => {
+    assert.equal((await fetch(`${API}/notifications/stream`)).status, 401);
+    const res = await fetch(`${API}/notifications/stream?access_token=${token}`);
     assert.equal(res.status, 401);
   });
 });

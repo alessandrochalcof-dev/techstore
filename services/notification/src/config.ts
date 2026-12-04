@@ -1,13 +1,9 @@
-import {
-  JwtGuardOptions,
-  MessagingOptions,
-  jwtGuardOptionsFromEnv,
-  messagingOptionsFromEnv,
-} from '@techstore/nest-common';
+import { KeycloakAuthOptions, keycloakAuthOptionsFromEnv } from '@techstore/auth-nest';
+import { MessagingOptions, messagingOptionsFromEnv } from '@techstore/nest-common';
 
 export interface AppConfig {
   port: number;
-  jwt: JwtGuardOptions;
+  auth: KeycloakAuthOptions;
   messaging: MessagingOptions;
   redisUrl: string;
   /** Intervalo del evento `heartbeat` del stream SSE (mantiene viva la conexión en proxies). */
@@ -18,7 +14,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!env.REDIS_URL) throw new Error('Falta la variable de entorno REDIS_URL');
   return {
     port: Number(env.PORT ?? 3000),
-    jwt: jwtGuardOptionsFromEnv(env),
+    auth: keycloakAuthOptionsFromEnv(env),
     messaging: messagingOptionsFromEnv(env, false),
     redisUrl: env.REDIS_URL,
     heartbeatMs: Number(env.SSE_HEARTBEAT_MS ?? 15000),

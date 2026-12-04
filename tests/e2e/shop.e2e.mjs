@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { chromium } from 'playwright';
+import { registerInBrowser } from './keycloak.mjs';
 import { compose, waitHealthy } from './stack.mjs';
 import { productInStock } from './stock.mjs';
 
@@ -85,16 +86,8 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
         window.addEventListener(n, (e) => window.__mfeEvents.push([n, e.detail]));
     }, MFE_EVENTS);
 
-    // Cliente nuevo: registro desde el Shell y luego inicio de sesión.
-    await page.goto(`${SHELL}/register`);
-    await page.getByLabel('Email').fill(EMAIL);
-    await page.getByLabel('Contraseña').fill(PASSWORD);
-    await page.getByRole('button', { name: 'Crear cuenta' }).click();
-    await page.waitForURL(`${SHELL}/login`);
-    await page.getByLabel('Email').fill(EMAIL);
-    await page.getByLabel('Contraseña').fill(PASSWORD);
-    await page.getByRole('button', { name: 'Entrar' }).click();
-    await page.waitForURL(`${SHELL}/catalog`);
+    // Cliente nuevo: registro en Keycloak desde el Shell (vuelve con sesión).
+    await registerInBrowser(page, SHELL, { email: EMAIL, password: PASSWORD });
   });
 
   after(() => browser?.close());

@@ -1,11 +1,18 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: up down clean test e2e seed logs ps check-dbs proto load
+.PHONY: certs up down clean test e2e seed logs ps check-dbs proto load
 
 .env:
 	cp .env.example .env
 
-up: .env
+# CA local y un certificado por componente (idempotente; solo crea lo que falte o caduque).
+certs:
+	infra/certs/generate.sh
+
+infra/certs/ca.crt:
+	infra/certs/generate.sh
+
+up: .env infra/certs/ca.crt
 	$(COMPOSE) up -d --build --wait
 
 down:
@@ -20,7 +27,6 @@ clean:
 test:
 	pnpm install --frozen-lockfile
 	pnpm turbo run test
-	set -a && . ./.env && set +a && pnpm --filter @techstore/auth test:e2e
 	pnpm --filter @techstore/catalog test:integration
 	pnpm --filter @techstore/inventory test:integration
 	pnpm --filter @techstore/order test:integration
@@ -32,9 +38,8 @@ test:
 e2e:
 	set -a && . ./.env && set +a && pnpm --filter @techstore/e2e e2e
 
-# 1 admin, 1 cliente, 30 productos y su stock (idempotente).
+# 30 productos y su stock (idempotente). Los usuarios de prueba los crea Keycloak (realm importado).
 seed: .env
-	$(COMPOSE) exec -T auth node dist/seed.js
 	$(COMPOSE) exec -T catalog /catalog seed
 	$(COMPOSE) exec -T inventory /inventory seed
 
@@ -55,6 +60,7 @@ check-dbs:
 # Carga sobre POST /api/orders con k6 (contenedor grafana/k6 en la red del compose).
 # Variables: RATE (pedidos/s, 4), DURATION (1m), PAYMENT_TOKEN (tok_chargeDeclined).
 load:
-	docker run --rm -i --network techstore-net -v $(CURDIR)/tests/load:/scripts:ro \
+	set -a; . ./.env; set +a; docker run --rm -i --network techstore-net -v $(CURDIR)/tests/load:/scripts:ro \
 	  -e RATE=$(or $(RATE),4) -e DURATION=$(or $(DURATION),1m) -e PAYMENT_TOKEN=$(or $(PAYMENT_TOKEN),tok_chargeDeclined) \
+	  -e KEYCLOAK_TESTS_CLIENT_SECRET -e CUSTOMER_EMAIL -e CUSTOMER_PASSWORD \
 	  grafana/k6:1.4.2 run /scripts/orders.k6.js

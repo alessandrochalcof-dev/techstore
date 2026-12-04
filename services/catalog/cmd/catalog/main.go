@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/techstore/authgo"
 	"github.com/techstore/catalog/internal/app"
 	"github.com/techstore/catalog/internal/cache"
 	"github.com/techstore/catalog/internal/config"
@@ -91,9 +92,15 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass})
 	defer rdb.Close()
 
+	// Descarga la JWKS de Keycloak y la renueva en segundo plano (rotación de claves).
+	authz, err := authgo.New(ctx, cfg.Auth)
+	if err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           app.NewRouter(cfg, db, rdb, log),
+		Handler:           app.NewRouter(cfg, db, rdb, authz, log),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	errc := make(chan error, 1)

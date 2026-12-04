@@ -1,6 +1,6 @@
 import { Controller, MessageEvent, Req, Sse, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { AllowQueryToken, AuthenticatedRequest, JwtAuthGuard } from '@techstore/nest-common';
+import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { AuthenticatedRequest, JwtAuthGuard } from '@techstore/auth-nest';
 import { Observable } from 'rxjs';
 import { NotificationsService } from './notifications.service';
 
@@ -11,13 +11,12 @@ export class NotificationsController {
 
   /**
    * Server-Sent Events con los cambios de estado de los pedidos del usuario autenticado.
-   * Token por `Authorization: Bearer` o, para EventSource del navegador, `?access_token=`.
+   * Token solo por `Authorization: Bearer` (el navegador usa fetch-event-source, no EventSource),
+   * así nunca viaja en la URL ni queda en logs de proxies.
    */
   @Sse('stream')
   @UseGuards(JwtAuthGuard)
-  @AllowQueryToken()
   @ApiBearerAuth()
-  @ApiQuery({ name: 'access_token', required: false })
   @ApiOkResponse({ description: 'text/event-stream: eventos connected, order-status y heartbeat' })
   stream(@Req() req: AuthenticatedRequest): Observable<MessageEvent> {
     return this.notifications.streamFor(req.user.sub);

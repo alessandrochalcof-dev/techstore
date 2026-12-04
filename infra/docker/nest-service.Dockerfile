@@ -15,6 +15,7 @@ ARG SERVICE
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/nest-common/package.json packages/nest-common/
+COPY packages/auth-nest/package.json packages/auth-nest/
 COPY services/${SERVICE}/package.json services/${SERVICE}/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     --mount=type=secret,id=extra_ca,required=false \
@@ -27,6 +28,7 @@ ARG SERVICE
 COPY tsconfig.base.json ./
 COPY packages/contracts packages/contracts
 COPY packages/nest-common packages/nest-common
+COPY packages/auth-nest packages/auth-nest
 COPY services/${SERVICE} services/${SERVICE}
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     --mount=type=secret,id=extra_ca,required=false \

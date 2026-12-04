@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/techstore/authgo"
 )
 
 type Config struct {
@@ -16,7 +18,9 @@ type Config struct {
 	Exchange    string
 	RetryDelays []time.Duration
 	CatalogURL  string
-	LogLevel    string
+	// Validación de tokens de Keycloak en gRPC (KEYCLOAK_JWKS_URL, KEYCLOAK_ISSUER, KEYCLOAK_AUDIENCE).
+	Auth     authgo.Config
+	LogLevel string
 }
 
 func Load() (Config, error) {
@@ -44,6 +48,9 @@ func Load() (Config, error) {
 	}
 	if c.AMQPURL == "" {
 		return c, fmt.Errorf("falta AMQP_URL")
+	}
+	if c.Auth, err = authgo.ConfigFromEnv(); err != nil {
+		return c, err
 	}
 	return c, nil
 }

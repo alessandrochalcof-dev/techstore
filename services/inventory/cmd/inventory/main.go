@@ -20,6 +20,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/techstore/authgo"
 	inventoryv1 "github.com/techstore/inventory/gen/inventory/v1"
 	"github.com/techstore/inventory/internal/config"
 	"github.com/techstore/inventory/internal/database"
@@ -111,6 +112,12 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}
 
+	// Descarga la JWKS de Keycloak (y la renueva) para validar el token de cada llamada gRPC.
+	authz, err := authgo.New(ctx, cfg.Auth)
+	if err != nil {
+		return err
+	}
+
 	// gRPC
 	lis, err := net.Listen("tcp", ":"+cfg.GRPCPort)
 	if err != nil {
@@ -119,7 +126,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// otelgrpc continúa la traza del cliente (Order) a partir de los metadatos traceparent.
 	gs := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(metrics.GRPCInterceptor(), grpcserver.LoggingInterceptor(log)),
+		grpc.ChainUnaryInterceptor(metrics.GRPCInterceptor(), grpcserver.LoggingInterceptor(log),
+			grpcserver.AuthInterceptor(authz)),
 	)
 	inventoryv1.RegisterInventoryServiceServer(gs, grpcserver.New(store, log))
 	hs := health.NewServer()

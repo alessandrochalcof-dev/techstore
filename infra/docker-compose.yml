@@ -2,6 +2,12 @@ name: techstore
 
 # Trazas OTLP/HTTP hacia Jaeger (OpenTelemetry). Métricas y logs no se exportan por OTLP:
 # las métricas las recoge Prometheus de /metrics y los logs van a stdout en JSON.
+# Validación de tokens de Keycloak en los servicios (JWKS por la red interna, iss público).
+x-keycloak-auth: &keycloak-auth
+  KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/techstore/protocol/openid-connect/certs
+  KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
+  KEYCLOAK_AUDIENCE: techstore-api
+
 x-otel: &otel
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
   OTEL_METRICS_EXPORTER: none
@@ -57,29 +63,47 @@ services:
       retries: 20
     networks: [techstore]
 
-  auth:
-    build:
-      context: ..
-      dockerfile: infra/docker/nest-service.Dockerfile
-      args: { SERVICE: auth }
+  # Identidad (OIDC). Importa el realm techstore al arrancar si no existe.
+  # El hostname fijo hace que el claim `iss` sea el mismo para el navegador y para los servicios;
+  # los servicios hablan con Keycloak por la red interna (backchannel dinámico).
+  keycloak:
+    image: keycloak/keycloak:26.4.7
+    command: ['start', '--import-realm']
     environment:
-      <<: *otel
-      PORT: 3000
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_USER: ${POSTGRES_USER:?}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
-      DB_NAME: auth_db
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
-      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-900}
-      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-604800}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      CUSTOMER_EMAIL: ${CUSTOMER_EMAIL:-}
-      CUSTOMER_PASSWORD: ${CUSTOMER_PASSWORD:-}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_USERNAME: ${POSTGRES_USER:?}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true'
+      KC_HTTP_ENABLED: 'true'
+      KC_HEALTH_ENABLED: 'true'
+      KC_PROXY_HEADERS: xforwarded
+      KC_LOG_CONSOLE_OUTPUT: json
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?}
+      # Marcadores ${...} del realm importado (usuarios de prueba y cliente de pruebas).
+      SHELL_PUBLIC_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+      CUSTOMER_EMAIL: ${CUSTOMER_EMAIL:?}
+      CUSTOMER_PASSWORD: ${CUSTOMER_PASSWORD:?}
+      KEYCLOAK_TESTS_CLIENT_SECRET: ${KEYCLOAK_TESTS_CLIENT_SECRET:?}
+    volumes:
+      - ./keycloak/realm-techstore.json:/opt/keycloak/data/import/realm-techstore.json:ro
+    ports:
+      - '${KEYCLOAK_PORT:-8180}:8080'
+    healthcheck:
+      # La imagen no trae curl: petición HTTP a mano al puerto de gestión (9000).
+      test:
+        [
+          'CMD-SHELL',
+          'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && grep -q "UP" <&3',
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 20
     depends_on:
       postgres: { condition: service_healthy }
     networks: [techstore]
@@ -89,7 +113,7 @@ services:
       context: ..
       dockerfile: services/catalog/Dockerfile
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       PORT: 8080
       DB_HOST: postgres
       DB_PORT: 5432
@@ -97,11 +121,10 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: catalog_db
       REDIS_ADDR: redis:6379
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
       CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-300}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     networks: [techstore]
@@ -112,7 +135,7 @@ services:
       dockerfile: services/inventory/Dockerfile
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       GRPC_PORT: 50051
       HTTP_PORT: 8081
       DB_HOST: postgres
@@ -126,6 +149,7 @@ services:
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     networks: [techstore]
@@ -137,15 +161,13 @@ services:
       args: { SERVICE: order }
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       PORT: 3000
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${POSTGRES_USER:?}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: orders_db
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
       AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${ORDER_RETRY_DELAYS_MS:-1000,5000,25000}
@@ -154,6 +176,7 @@ services:
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       inventory: { condition: service_healthy }
@@ -191,17 +214,16 @@ services:
       args: { SERVICE: notification }
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       PORT: 3000
       AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${NOTIFICATION_RETRY_DELAYS_MS:-1000,5000,25000}
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
       SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-15000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       redis: { condition: service_healthy }
     networks: [techstore]
@@ -223,8 +245,10 @@ services:
       KONG_DNS_VALID_TTL: '5'
       # Sin respuestas caducadas: al recrearse, un contenedor puede ceder su IP a otro servicio.
       KONG_DNS_STALE_TTL: '0'
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
+      # El entrypoint descarga la clave pública del realm y la inyecta en kong.yml.
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      KEYCLOAK_REALM: techstore
+      KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
       GLOBAL_RATE_LIMIT_PER_MINUTE: ${GLOBAL_RATE_LIMIT_PER_MINUTE:-300}
@@ -245,7 +269,7 @@ services:
       timeout: 5s
       retries: 10
     depends_on:
-      auth: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
       catalog: { condition: service_healthy }
       order: { condition: service_healthy }
       payment: { condition: service_healthy }
@@ -262,6 +286,7 @@ services:
         MFE_CATALOG_URL: ${PUBLIC_MFE_CATALOG_URL:-http://localhost:3001}
         MFE_CART_URL: ${PUBLIC_MFE_CART_URL:-http://localhost:3002}
         MFE_ORDERS_URL: ${PUBLIC_MFE_ORDERS_URL:-http://localhost:3003}
+        KEYCLOAK_REALM_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
     ports: ['${SHELL_PORT:-3000}:80']
     depends_on:
       kong: { condition: service_healthy }

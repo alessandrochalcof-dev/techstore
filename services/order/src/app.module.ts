@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { DynamicModule, Module, Provider } from '@nestjs/common';
 import { TerminusModule } from '@nestjs/terminus';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { JwtGuardModule, MessagingModule, MetricsModule } from '@techstore/nest-common';
+import { KeycloakAuthModule } from '@techstore/auth-nest';
+import { MessagingModule, MetricsModule } from '@techstore/nest-common';
 import { LoggerModule } from 'nestjs-pino';
 import { CatalogClient } from './clients/catalog.client';
 import { InventoryClient } from './clients/inventory.client';
@@ -40,7 +41,7 @@ export class AppModule {
         }),
         TypeOrmModule.forRoot(typeOrmOptions(config.db)),
         MessagingModule.forRoot(config.messaging),
-        JwtGuardModule.forRoot(config.jwt),
+        KeycloakAuthModule.forRoot(config.auth),
         TerminusModule,
         MetricsModule.forRoot('order'),
       ],

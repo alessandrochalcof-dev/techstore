@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { DynamicModule, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import { TerminusModule } from '@nestjs/terminus';
-import { JwtGuardModule, MessagingModule, MetricsModule } from '@techstore/nest-common';
+import { KeycloakAuthModule } from '@techstore/auth-nest';
+import { MessagingModule, MetricsModule } from '@techstore/nest-common';
 import Redis from 'ioredis';
 import { LoggerModule } from 'nestjs-pino';
 import { AppConfig, CONFIG, REDIS, loadConfig } from './config';
@@ -33,7 +34,7 @@ export class AppModule implements OnApplicationShutdown {
           },
         }),
         MessagingModule.forRoot(config.messaging),
-        JwtGuardModule.forRoot(config.jwt),
+        KeycloakAuthModule.forRoot(config.auth),
         TerminusModule,
         MetricsModule.forRoot('notification'),
       ],

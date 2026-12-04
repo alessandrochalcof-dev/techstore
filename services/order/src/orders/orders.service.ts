@@ -33,12 +33,13 @@ export class OrdersService {
 
   /**
    * Inicio de la saga "Comprar": precios desde catalog (REST), consulta de stock por gRPC (503 si
-   * Inventory no responde) y pedido PENDING + order.created en el outbox en una sola transacción.
+   * Inventory no responde; se reenvía el token del usuario, que Inventory revalida) y pedido PENDING + order.created en el outbox en una sola transacción.
    */
   async create(
     userId: string,
     dto: CreateOrderDto,
     correlationId: string,
+    accessToken: string,
   ): Promise<OrderResponseDto> {
     const items = mergeItems(dto.items);
 
@@ -62,7 +63,7 @@ export class OrdersService {
 
     let stock;
     try {
-      stock = await this.inventory.checkStock(items, correlationId);
+      stock = await this.inventory.checkStock(items, correlationId, accessToken);
     } catch (err) {
       this.logger.error(`CheckStock falló: ${(err as Error).message}`);
       throw new ServiceUnavailableException('Inventario no disponible');
