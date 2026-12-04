@@ -25,6 +25,8 @@ make check-dbs         # lista las 5 bases: auth_db, catalog_db, inventory_db, o
 | RabbitMQ (AMQP)     | `localhost:5672`                            |
 | RabbitMQ Management | http://localhost:15672 (usuario del `.env`) |
 | Redis               | `localhost:6379`                            |
+| Shell (frontend)    | http://localhost:3000                       |
+| Remote Catálogo     | http://localhost:3001 (`remoteEntry.js`)    |
 
 ## Auth vía API Gateway (Kong, puerto 8000)
 
@@ -104,6 +106,26 @@ grpcurl -plaintext -import-path packages/contracts/proto -proto inventory.proto 
 
 Kong solo publica `CheckStock` (puerto 9080, HTTP/2); `ReserveStock`/`ReleaseStock` son internos.
 
+## Frontend: microfrontends (Module Federation)
+
+Abre http://localhost:3000. El **Shell** (host) tiene el layout, la navegación, login/registro y la
+sesión (Zustand, persistida en `localStorage`). Su cliente HTTP solo habla con Kong (`:8000`): ante
+un 401 renueva el access token con `POST /api/auth/refresh` (una sola renovación aunque fallen
+varias peticiones a la vez), reintenta una vez y, si el refresh falla, cierra la sesión.
+
+- `apps/mfe-catalog` es un remote que expone `./App` (listado con búsqueda, filtro por categoría y
+  paginación en la URL, y detalle; TanStack Query). El Shell lo carga en runtime con `lazy` al
+  entrar en `/catalog`.
+- `packages/ui` (Button, Card, Input con Tailwind) lo **expone el Shell** como `shell/ui` y lo
+  **consume** el remote del catálogo. `react`, `react-dom`, `react-router-dom` y
+  `@tanstack/react-query` se comparten como `singleton`.
+- Si el remote no responde, un ErrorBoundary muestra un aviso con «Reintentar» y el resto del
+  Shell sigue funcionando. Pruébalo con
+  `docker compose --env-file .env -f infra/docker-compose.yml stop mfe-catalog`.
+- Cada app se construye con `infra/docker/spa.Dockerfile` (webpack + nginx, `/health`). Las URLs
+  públicas (`PUBLIC_API_URL`, `PUBLIC_SHELL_URL`, `PUBLIC_MFE_CATALOG_URL`) se fijan en build.
+- Desarrollo sin Docker: `pnpm --filter @techstore/shell dev` y `pnpm --filter @techstore/mfe-catalog dev`.
+
 ## Comandos
 
 | Comando     | Qué hace                                                                         |
@@ -111,9 +133,13 @@ Kong solo publica `CheckStock` (puerto 9080, HTTP/2); `ReserveStock`/`ReleaseSto
 | `make up`   | Levanta la infraestructura en segundo plano                                      |
 | `make down` | Detiene los contenedores (conserva volúmenes)                                    |
 | `make test` | Unitarias + integración (Testcontainers) + e2e; requiere `make up` y `make seed` |
-| `make e2e`  | Solo la saga completa contra el stack (vía Kong)                                 |
+| `make e2e`  | Saga completa vía Kong y frontend con Playwright (Chromium)                      |
 | `make seed` | Crea el usuario admin                                                            |
 | `make logs` | Sigue los logs de todos los contenedores                                         |
+
+La prueba del frontend usa Playwright: la primera vez instala el navegador con
+`pnpm --filter @techstore/e2e exec playwright install chromium`. Apaga y vuelve a encender
+`mfe-catalog` para comprobar el fallback.
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
 Para recrearlas: `docker compose --env-file .env -f infra/docker-compose.yml down -v` y `make up`.
@@ -125,8 +151,8 @@ apps/       shell, mfe-catalog, mfe-cart, mfe-orders
 services/   auth, catalog, inventory, order, payment, notification
 gateway/    Kong DB-less
 packages/   contracts (eventos Zod + inventory.proto), nest-common (bus, outbox, guard JWT), ui
-tests/e2e/  saga completa contra el stack
-infra/      docker-compose, init de Postgres y Dockerfile común NestJS
+tests/e2e/  saga completa (vía Kong) y frontend (Playwright) contra el stack
+infra/      docker-compose, init de Postgres, Dockerfiles comunes (NestJS y SPA) y nginx
 docs/       decisiones y documentación
 ```
 

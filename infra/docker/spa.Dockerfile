@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.7
+# Imagen común de los microfrontends: build con webpack y servidor estático nginx.
+# Uso: docker build -f infra/docker/spa.Dockerfile --build-arg APP=shell .
+# Las URLs públicas (Kong y remotes) se fijan en build porque las resuelve el navegador.
+
+FROM node:22-alpine AS base
+ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
+RUN corepack enable
+WORKDIR /repo
+
+FROM base AS deps
+ARG APP
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY packages/ui/package.json packages/ui/
+COPY apps/${APP}/package.json apps/${APP}/
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    --mount=type=secret,id=extra_ca,required=false \
+    if [ -s /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; \
+    pnpm install --frozen-lockfile --filter "@techstore/${APP}..."
+
+FROM deps AS build
+ARG APP
+ARG API_URL=http://localhost:8000/api
+ARG SHELL_URL=http://localhost:3000
+ARG MFE_CATALOG_URL=http://localhost:3001
+ENV API_URL=${API_URL} SHELL_URL=${SHELL_URL} MFE_CATALOG_URL=${MFE_CATALOG_URL}
+COPY tsconfig.base.json ./
+COPY packages/ui packages/ui
+COPY apps/${APP} apps/${APP}
+RUN pnpm --filter "@techstore/${APP}" build && mv apps/${APP}/dist /out
+
+FROM nginx:1.27-alpine AS runtime
+COPY infra/nginx/spa.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /out /usr/share/nginx/html
+EXPOSE 80
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
+  CMD wget -qO- http://127.0.0.1/health || exit 1

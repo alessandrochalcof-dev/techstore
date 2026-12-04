@@ -205,9 +205,11 @@ services:
       KONG_ADMIN_ERROR_LOG: /dev/stderr
       KONG_LOG_LEVEL: notice
       KONG_TRUSTED_IPS: 0.0.0.0/0,::/0
+      # El DNS de Docker anuncia TTL 600 s: al recrear un servicio Kong seguiría usando la IP vieja.
+      KONG_DNS_VALID_TTL: '5'
       JWT_SECRET: ${JWT_SECRET:?}
       JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
       GLOBAL_RATE_LIMIT_PER_MINUTE: ${GLOBAL_RATE_LIMIT_PER_MINUTE:-300}
     volumes:
@@ -227,6 +229,31 @@ services:
       order: { condition: service_healthy }
       payment: { condition: service_healthy }
       notification: { condition: service_healthy }
+    networks: [techstore]
+
+  shell:
+    build:
+      context: ..
+      dockerfile: infra/docker/spa.Dockerfile
+      args:
+        APP: shell
+        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
+        MFE_CATALOG_URL: ${PUBLIC_MFE_CATALOG_URL:-http://localhost:3001}
+    ports: ['${SHELL_PORT:-3000}:80']
+    depends_on:
+      kong: { condition: service_healthy }
+    networks: [techstore]
+
+  # Remote independiente: si se apaga, el Shell muestra un fallback y sigue funcionando.
+  mfe-catalog:
+    build:
+      context: ..
+      dockerfile: infra/docker/spa.Dockerfile
+      args:
+        APP: mfe-catalog
+        API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api}
+        SHELL_URL: ${PUBLIC_SHELL_URL:-http://localhost:3000}
+    ports: ['${MFE_CATALOG_PORT:-3001}:80']
     networks: [techstore]
 
 volumes:

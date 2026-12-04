@@ -67,6 +67,9 @@ export class RabbitMqService implements OnModuleDestroy {
   /** Declara la cola durable (con reintentos y DLQ) y empieza a consumir. */
   async consume(queue: string, bindingKeys: string[], handler: MessageHandler): Promise<void> {
     const { exchange, retryDelaysMs, prefetch } = this.options;
+    // Con el canal ya conectado, addSetup ejecuta el setup y espera a que termine: así las colas
+    // y bindings existen antes de que el servicio se declare listo (si no, se perderían eventos).
+    await this.channel.waitForConnect();
     await this.channel.addSetup(async (ch: Channel) => {
       await ch.assertQueue(dlq(queue), { durable: true });
       await ch.assertQueue(queue, {
@@ -97,6 +100,7 @@ export class RabbitMqService implements OnModuleDestroy {
    */
   async subscribeEphemeral(bindingKeys: string[], handler: MessageHandler): Promise<void> {
     const { exchange } = this.options;
+    await this.channel.waitForConnect();
     await this.channel.addSetup(async (ch: Channel) => {
       const { queue } = await ch.assertQueue('', { exclusive: true, autoDelete: true });
       for (const key of bindingKeys) await ch.bindQueue(queue, exchange, key);
