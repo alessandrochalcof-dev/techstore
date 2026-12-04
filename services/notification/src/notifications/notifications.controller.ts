@@ -1,6 +1,6 @@
 import { Controller, MessageEvent, Req, Sse, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { AllowQueryToken, AuthenticatedRequest, JwtAuthGuard } from '@techstore/nest-common';
+import { AllowQueryToken, AuthenticatedRequest, JwtAuthGuard } from '@techstore/auth-nest';
 import { Observable } from 'rxjs';
 import { NotificationsService } from './notifications.service';
 

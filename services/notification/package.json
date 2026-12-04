@@ -13,10 +13,10 @@
   "dependencies": {
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
-    "@nestjs/jwt": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/swagger": "^11.0.0",
     "@nestjs/terminus": "^11.0.0",
+    "@techstore/auth-nest": "workspace:*",
     "@techstore/contracts": "workspace:*",
     "@techstore/nest-common": "workspace:*",
     "amqplib": "^0.10.5",

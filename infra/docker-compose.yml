@@ -214,17 +214,16 @@ services:
       args: { SERVICE: notification }
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       PORT: 3000
       AMQP_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-techstore.events}
       RETRY_DELAYS_MS: ${NOTIFICATION_RETRY_DELAYS_MS:-1000,5000,25000}
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
       SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-15000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       redis: { condition: service_healthy }
     networks: [techstore]

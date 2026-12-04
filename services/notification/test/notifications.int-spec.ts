@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { startTestKeycloak, type TestKeycloak } from '@techstore/auth-nest/testing';
 import { Test } from '@nestjs/testing';
 import { RabbitMQContainer, StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import { RedisContainer, StartedRedisContainer } from '@testcontainers/redis';
@@ -12,7 +12,6 @@ import { AppConfig } from '../src/config';
 import { EMAIL_QUEUE, NotificationsService } from '../src/notifications/notifications.service';
 import { setupApp } from '../src/setup-app';
 
-const SECRET = 'int-secret';
 const EXCHANGE = 'techstore.events';
 
 interface SseEvent {
@@ -64,12 +63,9 @@ describe('Notification Service (integración: RabbitMQ + Redis con Testcontainer
   let conn: amqplib.ChannelModel;
   let ch: amqplib.Channel;
   let redis: Redis;
-  const jwt = new JwtService({ secret: SECRET });
-  const tokenFor = (sub: string) =>
-    jwt.sign(
-      { sub, email: 'x@t.dev', role: 'customer' },
-      { issuer: 'techstore-auth', expiresIn: 600 },
-    );
+  // El usuario del stream es el `sub` de Keycloak (tokens RS256 de test con JWKS local).
+  let keycloak: TestKeycloak;
+  const tokenFor = (sub: string) => keycloak.token(sub);
 
   const waitFor = async <T>(fn: () => T | undefined | Promise<T | undefined>, what: string) => {
     const deadline = Date.now() + 10000;
@@ -104,9 +100,10 @@ describe('Notification Service (integración: RabbitMQ + Redis con Testcontainer
       new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
       new RedisContainer('redis:7-alpine').start(),
     ]);
+    keycloak = await startTestKeycloak();
     const config: AppConfig = {
       port: 0,
-      jwt: { secret: SECRET, issuer: 'techstore-auth' },
+      auth: keycloak.options,
       messaging: {
         url: rabbit.getAmqpUrl(),
         exchange: EXCHANGE,
@@ -135,6 +132,7 @@ describe('Notification Service (integración: RabbitMQ + Redis con Testcontainer
     await app?.close();
     await conn?.close();
     redis?.disconnect();
+    await keycloak?.close();
     await Promise.all([rabbit?.stop(), redisC?.stop()]);
   });
 
@@ -143,16 +141,24 @@ describe('Notification Service (integración: RabbitMQ + Redis con Testcontainer
     expect((await fetch(`${baseUrl}/api/notifications/stream?access_token=x.y.z`)).status).toBe(
       401,
     );
+    // Token caducado o de otra audiencia: 401 también por query (?access_token).
+    for (const bad of [
+      await keycloak.token(randomUUID(), { expiresInSeconds: -120 }),
+      await keycloak.token(randomUUID(), { audience: 'account' }),
+    ]) {
+      const res = await fetch(`${baseUrl}/api/notifications/stream?access_token=${bad}`);
+      expect(res.status).toBe(401);
+    }
   });
 
   it('emite cada cambio de estado solo al dueño del pedido, con heartbeat', async () => {
     const user = randomUUID();
     const other = randomUUID();
     const mine = await openStream(`${baseUrl}/api/notifications/stream`, {
-      Authorization: `Bearer ${tokenFor(user)}`,
+      Authorization: `Bearer ${await tokenFor(user)}`,
     });
     const theirs = await openStream(
-      `${baseUrl}/api/notifications/stream?access_token=${tokenFor(other)}`,
+      `${baseUrl}/api/notifications/stream?access_token=${await tokenFor(other)}`,
     );
     expect(mine.res.headers.get('content-type')).toContain('text/event-stream');
     await waitFor(() => mine.events.find((e) => e.event === 'connected'), 'connected');
