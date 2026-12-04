@@ -11,14 +11,17 @@ up: .env
 down:
 	$(COMPOSE) down
 
-# Unitarias de todo el monorepo + integración (requiere `make up`).
+# Unitarias de todo el monorepo + integración (auth requiere `make up`; catalog usa Testcontainers).
 test:
 	pnpm install --frozen-lockfile
 	pnpm turbo run test
 	set -a && . ./.env && set +a && pnpm --filter @techstore/auth test:e2e
+	pnpm --filter @techstore/catalog test:integration
 
+# 1 admin, 1 cliente y 30 productos (idempotente).
 seed: .env
 	$(COMPOSE) exec -T auth node dist/seed.js
+	$(COMPOSE) exec -T catalog /catalog seed
 
 logs:
 	$(COMPOSE) logs -f --tail=100

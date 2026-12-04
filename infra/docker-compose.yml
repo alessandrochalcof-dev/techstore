@@ -66,9 +66,32 @@ services:
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-604800}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      CUSTOMER_EMAIL: ${CUSTOMER_EMAIL:-}
+      CUSTOMER_PASSWORD: ${CUSTOMER_PASSWORD:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       postgres: { condition: service_healthy }
+    networks: [techstore]
+
+  catalog:
+    build:
+      context: ..
+      dockerfile: services/catalog/Dockerfile
+    environment:
+      PORT: 8080
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:?}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: catalog_db
+      REDIS_ADDR: redis:6379
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
+      CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-300}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
     networks: [techstore]
 
   kong:
@@ -102,6 +125,7 @@ services:
       retries: 10
     depends_on:
       auth: { condition: service_healthy }
+      catalog: { condition: service_healthy }
     networks: [techstore]
 
 volumes:

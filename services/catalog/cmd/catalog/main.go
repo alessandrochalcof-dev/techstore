@@ -1,0 +1,140 @@
+// Comando catalog: `serve` (por defecto), `seed` y `healthcheck` (para el HEALTHCHECK de Docker).
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/techstore/catalog/internal/app"
+	"github.com/techstore/catalog/internal/cache"
+	"github.com/techstore/catalog/internal/config"
+	"github.com/techstore/catalog/internal/database"
+	"github.com/techstore/catalog/internal/httpx"
+	"github.com/techstore/catalog/internal/seed"
+)
+
+func main() {
+	cmd := "serve"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	if cmd == "healthcheck" {
+		os.Exit(healthcheck())
+	}
+
+	cfg, err := config.Load()
+	log := newLogger(cfg.LogLevel)
+	if err != nil {
+		log.Error("configuración inválida", "error", err)
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch cmd {
+	case "serve":
+		err = serve(ctx, cfg, log)
+	case "seed":
+		err = runSeed(ctx, cfg, log)
+	default:
+		err = fmt.Errorf("comando desconocido %q (usa serve, seed o healthcheck)", cmd)
+	}
+	if err != nil {
+		log.Error("terminado con error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func newLogger(level string) *slog.Logger {
+	var lvl slog.Level
+	_ = lvl.UnmarshalText([]byte(level))
+	base := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: lvl,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.MessageKey {
+				a.Key = "message"
+			}
+			return a
+		},
+	})
+	return slog.New(httpx.LogHandler{Handler: base}).With("service", "catalog")
+}
+
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+		return err
+	}
+	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass})
+	defer rdb.Close()
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           app.NewRouter(cfg, db, rdb, log),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("catalog escuchando", "port", cfg.Port)
+
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+		log.Info("apagando")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdownCtx)
+	}
+	return nil
+}
+
+func runSeed(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+		return err
+	}
+	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	inserted, err := seed.Products(ctx, db)
+	if err != nil {
+		return err
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass})
+	defer rdb.Close()
+	if err := cache.NewRedis(rdb, cfg.CacheTTL).BumpListGeneration(ctx); err != nil {
+		log.Warn("no se pudo invalidar la caché de listados", "error", err)
+	}
+	log.Info("seed de productos completado", "insertados", inserted, "total", len(seed.Catalog))
+	return nil
+}
+
+func healthcheck() int {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	client := http.Client{Timeout: 3 * time.Second}
+	res, err := client.Get("http://127.0.0.1:" + port + "/health")
+	if err != nil || res.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
+}
