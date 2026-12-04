@@ -94,6 +94,14 @@ services:
         protocols: [grpc]
         paths: ['/techstore.inventory.v1.InventoryService/CheckStock']
         strip_path: false
+        # El token va en los metadatos gRPC `authorization: Bearer ...` (Inventory lo revalida).
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify: [exp]
+              header_names: [authorization]
+              uri_param_names: []
 
 # El plugin jwt busca el consumer por el claim `iss` y verifica la firma RS256 con la clave
 # pública del realm, que el entrypoint descarga de Keycloak al arrancar (Kong OSS no lee JWKS).

@@ -3,10 +3,18 @@
 import { createRequire } from 'node:module';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
+import { keycloakToken } from './keycloak.mjs';
 
 const require = createRequire(import.meta.url);
 const API = process.env.E2E_API_URL ?? 'http://localhost:8000/api';
 const GRPC = process.env.E2E_GRPC_ADDR ?? 'localhost:9080';
+
+/** Metadatos gRPC con el token de Keycloak (Kong e Inventory lo exigen). */
+export async function authMetadata() {
+  const md = new grpc.Metadata();
+  md.set('authorization', `Bearer ${await keycloakToken()}`);
+  return md;
+}
 
 /** Cliente gRPC de CheckStock a través de Kong (ruta de demostración). */
 export function inventoryClient() {
@@ -28,10 +36,12 @@ export async function productInStock({ min = 1, maxPriceCents = 100000, exclude 
   const { items } = await res.json();
   const candidates = items.filter((p) => p.priceCents <= maxPriceCents && !exclude.includes(p.id));
   const client = inventoryClient();
+  const md = await authMetadata();
   try {
     const stock = await new Promise((resolve, reject) =>
       client.CheckStock(
         { items: candidates.map((p) => ({ productId: p.id, quantity: 1 })) },
+        md,
         (err, r) => (err ? reject(err) : resolve(r.items)),
       ),
     );

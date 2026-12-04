@@ -135,7 +135,7 @@ services:
       dockerfile: services/inventory/Dockerfile
     restart: unless-stopped
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       GRPC_PORT: 50051
       HTTP_PORT: 8081
       DB_HOST: postgres
@@ -149,6 +149,7 @@ services:
       CATALOG_URL: http://catalog:8080
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     networks: [techstore]
