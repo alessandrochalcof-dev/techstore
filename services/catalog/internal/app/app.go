@@ -13,7 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/techstore/catalog/internal/auth"
+	"github.com/techstore/authgo"
 	"github.com/techstore/catalog/internal/cache"
 	"github.com/techstore/catalog/internal/config"
 	"github.com/techstore/catalog/internal/httpx"
@@ -21,7 +21,9 @@ import (
 	"github.com/techstore/catalog/internal/product"
 )
 
-func NewRouter(cfg config.Config, db *pgxpool.Pool, rdb *redis.Client, log *slog.Logger) http.Handler {
+// NewRouter monta el API. authz valida el token de Keycloak (Kong ya lo validó: aquí se repite
+// por defensa en profundidad y se aplica el rol admin, que Kong no comprueba).
+func NewRouter(cfg config.Config, db *pgxpool.Pool, rdb *redis.Client, authz *authgo.Validator, log *slog.Logger) http.Handler {
 	svc := product.NewService(product.NewPgRepository(db), cache.NewRedis(rdb, cfg.CacheTTL), log)
 	h := product.NewHandler(svc, log)
 
@@ -30,7 +32,7 @@ func NewRouter(cfg config.Config, db *pgxpool.Pool, rdb *redis.Client, log *slog
 	r.Use(httpx.Correlation, middleware.Recoverer, metrics.Middleware, httpx.AccessLog(log))
 	r.Get("/health", health(db, rdb))
 	r.Method(http.MethodGet, "/metrics", metrics.Handler())
-	r.Mount("/api/products", h.Routes(auth.RequireRole(cfg.JWTSecret, cfg.JWTIssuer, "admin")))
+	r.Mount("/api/products", h.Routes(authz.WithErrorWriter(httpx.Error).Require("admin")))
 	// otelhttp abre el span de servidor continuando el traceparent de Kong u Order.
 	return otelhttp.NewHandler(r, "catalog", otelhttp.WithFilter(func(req *http.Request) bool {
 		return req.URL.Path != "/health" && req.URL.Path != "/metrics"

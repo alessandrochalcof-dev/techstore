@@ -64,8 +64,18 @@ func (c *Claims) HasRole(roles ...string) bool {
 
 // Validator verifica tokens. Es seguro para uso concurrente.
 type Validator struct {
-	keys   jwt.Keyfunc
-	parser *jwt.Parser
+	keys    jwt.Keyfunc
+	parser  *jwt.Parser
+	onError ErrorWriter
+}
+
+// ErrorWriter escribe la respuesta 401/403 (cada servicio usa su formato de error y su log).
+type ErrorWriter func(w http.ResponseWriter, r *http.Request, status int, msg string)
+
+// WithErrorWriter cambia cómo se escriben los 401/403 (por defecto, JSON {statusCode, message}).
+func (v *Validator) WithErrorWriter(fn ErrorWriter) *Validator {
+	v.onError = fn
+	return v
 }
 
 // New descarga la JWKS en segundo plano (y la renueva) mientras ctx siga vivo.
@@ -79,7 +89,7 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 
 // NewWithKeyfunc permite inyectar la resolución de claves (pruebas).
 func NewWithKeyfunc(keys jwt.Keyfunc, cfg Config) *Validator {
-	return &Validator{keys: keys, parser: jwt.NewParser(
+	return &Validator{keys: keys, onError: defaultError, parser: jwt.NewParser(
 		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
 		jwt.WithIssuer(cfg.Issuer),
 		jwt.WithAudience(cfg.Audience),
@@ -119,16 +129,16 @@ func (v *Validator) Require(roles ...string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 			if scheme != "Bearer" || token == "" {
-				writeError(w, http.StatusUnauthorized, "Token ausente")
+				v.onError(w, r, http.StatusUnauthorized, "Token ausente")
 				return
 			}
 			claims, err := v.Validate(token)
 			if err != nil {
-				writeError(w, http.StatusUnauthorized, "Token inválido o expirado")
+				v.onError(w, r, http.StatusUnauthorized, "Token inválido o expirado")
 				return
 			}
 			if len(roles) > 0 && !claims.HasRole(roles...) {
-				writeError(w, http.StatusForbidden, "Permisos insuficientes")
+				v.onError(w, r, http.StatusForbidden, "Permisos insuficientes")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(WithClaims(r.Context(), claims)))
@@ -136,7 +146,7 @@ func (v *Validator) Require(roles ...string) func(http.Handler) http.Handler {
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, msg string) {
+func defaultError(w http.ResponseWriter, _ *http.Request, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"statusCode": status, "message": msg})

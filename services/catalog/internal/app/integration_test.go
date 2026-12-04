@@ -13,21 +13,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/techstore/authgo/authtest"
 	"github.com/techstore/catalog/internal/app"
 	"github.com/techstore/catalog/internal/config"
 	"github.com/techstore/catalog/internal/database"
 	"github.com/techstore/catalog/internal/product"
 	"github.com/techstore/catalog/internal/seed"
 )
-
-const secret = "integration-secret"
 
 // TestCatalogIntegration levanta Postgres 16 y Redis reales con Testcontainers y prueba
 // migraciones, seed, búsqueda, filtro, paginación, caché/invalidación y autorización.
@@ -69,8 +67,11 @@ func TestCatalogIntegration(t *testing.T) {
 	rdb := redis.NewClient(ropts)
 	t.Cleanup(func() { _ = rdb.Close() })
 
-	cfg := config.Config{JWTSecret: secret, JWTIssuer: "techstore-auth", CacheTTL: time.Minute}
-	srv := httptest.NewServer(app.NewRouter(cfg, db, rdb, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	// Tokens RS256 firmados con una llave de test; el router descarga su JWKS como la de Keycloak.
+	kc := authtest.Start(t)
+	sign := func(t *testing.T, role string) string { return kc.Token(t, "u-"+role, role) }
+	cfg := config.Config{Auth: kc.Config, CacheTTL: time.Minute}
+	srv := httptest.NewServer(app.NewRouter(cfg, db, rdb, kc.Validator(t), slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(srv.Close)
 
 	t.Run("health", func(t *testing.T) {
@@ -141,17 +142,6 @@ func TestCatalogIntegration(t *testing.T) {
 			t.Fatalf("el listado no refleja la baja: total=%d", page.Total)
 		}
 	})
-}
-
-func sign(t *testing.T, role string) string {
-	t.Helper()
-	s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": "u-" + role, "role": role, "iss": "techstore-auth", "exp": time.Now().Add(time.Hour).Unix(),
-	}).SignedString([]byte(secret))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
 }
 
 func call(t *testing.T, srv *httptest.Server, method, path, body, bearer string) *http.Response {

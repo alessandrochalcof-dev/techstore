@@ -2,6 +2,12 @@ name: techstore
 
 # Trazas OTLP/HTTP hacia Jaeger (OpenTelemetry). Métricas y logs no se exportan por OTLP:
 # las métricas las recoge Prometheus de /metrics y los logs van a stdout en JSON.
+# Validación de tokens de Keycloak en los servicios (JWKS por la red interna, iss público).
+x-keycloak-auth: &keycloak-auth
+  KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/techstore/protocol/openid-connect/certs
+  KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/techstore
+  KEYCLOAK_AUDIENCE: techstore-api
+
 x-otel: &otel
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
   OTEL_METRICS_EXPORTER: none
@@ -107,7 +113,7 @@ services:
       context: ..
       dockerfile: services/catalog/Dockerfile
     environment:
-      <<: *otel
+      <<: [*otel, *keycloak-auth]
       PORT: 8080
       DB_HOST: postgres
       DB_PORT: 5432
@@ -115,11 +121,10 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       DB_NAME: catalog_db
       REDIS_ADDR: redis:6379
-      JWT_SECRET: ${JWT_SECRET:?}
-      JWT_ISSUER: ${JWT_ISSUER:-techstore-auth}
       CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-300}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      keycloak: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     networks: [techstore]
