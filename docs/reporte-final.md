@@ -48,8 +48,8 @@ Estado al cierre de la migración de seguridad (Keycloak + TLS + WAF). Verificac
   aceptada). Se elimina extrayendo el CSS con `MiniCssExtractPlugin`.
 - **Keycloak fuera del WAF**: se publica directamente en 8180 (HTTPS) para no cambiar el `iss` ni
   aplicar reglas pensadas para la API a sus formularios.
-- **Puertos internos en HTTP dentro de la red de Docker**: métricas de Inventory (8081), gestión
-  de Keycloak (9000), Jaeger (OTLP) y la consola de RabbitMQ; no se publican al host.
+- **Puertos internos en HTTP dentro de la red de Docker**: gestión y métricas de Keycloak (9000),
+  cAdvisor, Jaeger (OTLP) y la consola de RabbitMQ; no se publican al host (decisión 103).
   Grafana, Prometheus y Jaeger solo escuchan en `127.0.0.1`.
 - **CI**: el workflow se dispara en `push` a `main` y en pull requests; el repositorio usa
   `master` como rama base, así que en GitHub corre en los PR (o renombrando la rama).

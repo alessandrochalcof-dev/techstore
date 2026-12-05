@@ -1,4 +1,5 @@
-# Prometheus de TechStore: servicios (/metrics), Kong (plugin prometheus) y RabbitMQ (colas).
+# Prometheus de TechStore: un job por componente, todos por la red interna de Docker.
+# Con HTTPS siempre se valida con la CA local (ca_file); nunca insecure_skip_verify.
 global:
   scrape_interval: 5s
   evaluation_interval: 5s
@@ -31,19 +32,57 @@ scrape_configs:
     dns_sd_configs: [{ names: [catalog], type: A, port: 8080, refresh_interval: 15s }]
     relabel_configs: [{ target_label: job, replacement: services }]
 
-  # Inventory: /metrics en su puerto HTTP interno (8081); su API es gRPC con TLS.
   - job_name: services-inventory
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: inventory }
     dns_sd_configs: [{ names: [inventory], type: A, port: 8081, refresh_interval: 15s }]
     relabel_configs: [{ target_label: job, replacement: services }]
 
+  # Kong: plugin prometheus en el Status API (HTTPS, solo red interna).
   - job_name: kong
-    static_configs:
-      - targets: ['kong:8100']
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: kong }
+    static_configs: [{ targets: ['kong:8100'] }]
 
-  # Métricas por cola (incluidas las DLQ) del plugin rabbitmq_prometheus.
+  # Keycloak: KC_METRICS_ENABLED en la interfaz de gestión (9000). Esa interfaz es HTTP solo
+  # dentro de la red: la imagen no trae cliente HTTPS para el healthcheck (decisión 103).
+  - job_name: keycloak
+    static_configs: [{ targets: ['keycloak:9000'] }]
+
+  # RabbitMQ: métricas agregadas y por cola (incluidas las DLQ) del plugin rabbitmq_prometheus.
   - job_name: rabbitmq
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: rabbitmq }
+    static_configs: [{ targets: ['rabbitmq:15691'] }]
+
+  - job_name: rabbitmq-queues
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: rabbitmq }
     metrics_path: /metrics/detailed
     params:
       family: [queue_coarse_metrics]
-    static_configs:
-      - targets: ['rabbitmq:15692']
+    static_configs: [{ targets: ['rabbitmq:15691'] }]
+
+  # PostgreSQL y Redis a través de sus exporters (HTTPS).
+  - job_name: postgres
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: postgres-exporter }
+    static_configs: [{ targets: ['postgres-exporter:9187'] }]
+
+  - job_name: redis
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: redis-exporter }
+    static_configs: [{ targets: ['redis-exporter:9121'] }]
+
+  # WAF: nginx-prometheus-exporter lee su stub_status interno (HTTPS).
+  - job_name: waf
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: waf-exporter }
+    static_configs: [{ targets: ['waf-exporter:9113'] }]
+
+  # Contenedores: cAdvisor no sirve TLS; HTTP solo dentro de la red interna (decisión 103).
+  - job_name: cadvisor
+    static_configs: [{ targets: ['cadvisor:8080'] }]
+
+  - job_name: prometheus
+    static_configs: [{ targets: ['localhost:9090'] }]

@@ -27,6 +27,9 @@ make seed              # 30 productos y su stock (idempotente); los usuarios vie
 `make up` también genera los certificados si faltan.
 `docker compose up` desde la raíz también funciona (incluye `infra/docker-compose.yml`).
 Para empezar de cero (borra BD, colas y Grafana): `make clean && make up && make seed`.
+Si actualizas desde una versión anterior, ejecuta `make certs` (genera los certificados de los
+exporters) y `make down && make up` para que el WAF, RabbitMQ y Prometheus relean su
+configuración.
 
 > **Migración a Keycloak (una sola vez)**: la base `auth_db` se reemplazó por `keycloak_db`, y
 > `infra/postgres/init-databases.sh` solo se ejecuta cuando el volumen de Postgres está vacío.
@@ -310,7 +313,7 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
 | ------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Grafana            | http://localhost:3300                                                     | Dashboard **TechStore · Visión general** (provisionado, es la página de inicio). Usuario `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` del `.env` |
 | Jaeger             | http://localhost:16686                                                    | Trazas distribuidas (OpenTelemetry)                                                                                                                 |
-| Prometheus         | http://localhost:9090                                                     | Métricas en bruto y estado de los targets (`/targets`)                                                                                              |
+| Prometheus         | http://localhost:9090                                                     | Métricas en bruto y estado de los targets (`/targets`); `make metrics-check` falla si alguno no está `up`                                          |
 | RabbitMQ (gestión) | solo red interna (`docker compose exec rabbitmq rabbitmqctl list_queues`) | Colas, DLQ y mensajes                                                                                                                               |
 
 - **Logs**: todos en JSON por stdout (`make logs`). Cada línea lleva `correlationId` (lo genera
@@ -322,6 +325,25 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
   `techstore_messages_published_total` y `techstore_messages_consumed_total` (resultado `ok`,
   `retry` o `dlq`). Kong publica las suyas con el plugin `prometheus` y RabbitMQ el tamaño de cada
   cola (incluidas las `*.dlq`) con `rabbitmq_prometheus`.
+- **Scraping** (`infra/observability/prometheus.yml`): un job por componente por la red
+  interna. Son 14 targets:
+  - Servicios: order, payment, notification, catalog e inventory.
+  - Kong, a través de su Status API.
+  - Keycloak (`KC_METRICS_ENABLED`).
+  - RabbitMQ: un job con las métricas generales y otro con las de cada cola.
+  - PostgreSQL y Redis, con `postgres-exporter` y `redis-exporter`.
+  - El WAF, con `nginx-prometheus-exporter` sobre un `stub_status` interno.
+  - Los contenedores, con cAdvisor.
+  - El propio Prometheus.
+
+  Todo endpoint HTTPS se valida con la CA local (`ca_file`), sin `insecure_skip_verify`. Solo
+  quedan en HTTP, y solo dentro de la red de Docker, la interfaz de gestión de Keycloak y
+  cAdvisor (decisión 103).
+- **/metrics nunca es público**: el WAF responde 404 a cualquier ruta que sea o termine en
+  `/metrics`, y Kong hace lo mismo con una ruta regex de alta prioridad (defensa en profundidad).
+  Los puertos de los exporters no se publican. Prometheus (9090) y Grafana (3300) solo escuchan
+  en `127.0.0.1` del equipo de desarrollo (decisión 104). Lo comprueban `make security` y
+  `make metrics-check`.
 - **Trazas**: Kong abre el span raíz (plugin `opentelemetry`) y propaga `traceparent` (W3C). Los
   servicios NestJS usan el SDK de Node con auto-instrumentación (HTTP, Express, Nest, pg, gRPC,
   fetch, Redis) y los de Go `otelhttp`/`otelgrpc`. El salto por RabbitMQ se instrumenta a mano:
@@ -345,6 +367,7 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
 | `make e2e`      | Solo las e2e contra el stack levantado (incluye las de seguridad)                                                |
 | `make security` | Solo las pruebas de seguridad (WAF, HTTPS, JWT, puertos, TLS)                                                    |
 | `make load`     | Prueba de carga k6 sobre `POST /api/orders`                                                                      |
+| `make metrics-check` | Consulta `/api/v1/targets` de Prometheus y falla si algún target no está `up` (espera hasta 90 s)            |
 | `make logs`     | Sigue los logs de todos los contenedores                                                                         |
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.

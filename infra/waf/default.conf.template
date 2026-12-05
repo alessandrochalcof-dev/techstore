@@ -81,6 +81,12 @@ server {
         return 200 '{"status":"ok"}';
     }
 
+    # /metrics nunca se publica: cualquier ruta que sea o termine en /metrics responde 404.
+    # Prometheus scrapea cada componente por la red interna de Docker, sin pasar por aquí.
+    location ~* /metrics(/|$) {
+        return 404;
+    }
+
     # API (REST) → Kong por HTTPS.
     location /api/ {
         set $kong https://kong:8000;
@@ -132,5 +138,22 @@ server {
         set $up https://shell:8443;
         proxy_ssl_name shell;
         proxy_pass $up;
+    }
+}
+
+# stub_status para nginx-prometheus-exporter: puerto interno (no publicado) y solo HTTPS.
+server {
+    listen 8444 ssl;
+    server_name _;
+    ssl_certificate /etc/techstore/tls/server.crt;
+    ssl_certificate_key /etc/techstore/tls/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+
+    location = /stub_status {
+        stub_status;
+    }
+    location / {
+        return 404;
     }
 }

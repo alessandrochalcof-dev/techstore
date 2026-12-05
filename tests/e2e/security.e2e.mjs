@@ -137,8 +137,15 @@ describe('Superficie expuesta', () => {
     'mfe-cart': 3002,
     'mfe-orders': 3003,
     'inventory (gRPC)': 50051,
-    'inventory (http)': 8081,
+    'inventory (https)': 8081,
     catalog: 8080,
+    'keycloak (gestión)': 9000,
+    'rabbitmq (métricas https)': 15691,
+    'rabbitmq (métricas)': 15692,
+    'postgres-exporter': 9187,
+    'redis-exporter': 9121,
+    'waf-exporter': 9113,
+    'waf (stub_status)': 8444,
   };
   const open = (port) =>
     new Promise((resolve) => {
@@ -159,6 +166,25 @@ describe('Superficie expuesta', () => {
     for (const [name, port] of Object.entries(INTERNAL))
       if (await open(port)) abiertos.push(`${name}:${port}`);
     assert.deepEqual(abiertos, []);
+  });
+
+  it('/metrics no es accesible desde afuera (WAF y Kong → 404)', async () => {
+    const paths = [
+      '/metrics',
+      '/metrics/',
+      '/METRICS',
+      '/api/metrics',
+      '/api/orders/metrics',
+      '/api/products/metrics',
+      '/api/notifications/metrics',
+      '/mfe/catalog/metrics',
+      '/metrics/detailed',
+    ];
+    for (const path of paths) {
+      const res = await fetch(`${ORIGIN}${path}`, { redirect: 'manual' });
+      assert.equal(res.status, 404, path);
+      assert.doesNotMatch(await res.text(), /# (HELP|TYPE) /, path);
+    }
   });
 
   it('solo el WAF (80, 443) y Keycloak (8180) están publicados', async () => {

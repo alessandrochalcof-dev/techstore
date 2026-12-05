@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check
 
 .env:
 	cp .env.example .env
@@ -46,6 +46,10 @@ security:
 seed: .env
 	$(COMPOSE) exec -T catalog /catalog seed
 	$(COMPOSE) exec -T inventory /inventory seed
+
+# Falla si algún target de Prometheus no está `up` (requiere `make up`).
+metrics-check:
+	node infra/observability/metrics-check.mjs
 
 logs:
 	$(COMPOSE) logs -f --tail=100
