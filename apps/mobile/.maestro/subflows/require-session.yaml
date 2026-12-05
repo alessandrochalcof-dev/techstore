@@ -1,0 +1,9 @@
+# Falla con un mensaje claro si no hay sesión iniciada (el login se hace a mano: ver README).
+appId: dev.techstore.mobile
+---
+- tapOn:
+    id: tab-profile
+- assertNotVisible:
+    id: sign-in
+- tapOn:
+    id: tab-catalog

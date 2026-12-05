@@ -68,11 +68,9 @@ alert-test:
 mobile-install:
 	pnpm --dir apps/mobile install --frozen-lockfile
 
-# Typecheck, pruebas unitarias y lint de la app móvil.
+# Lint (ESLint + Prettier), typecheck y Jest de la app móvil, como tareas raíz de Turborepo.
 mobile-check: mobile-install
-	pnpm --dir apps/mobile typecheck
-	pnpm --dir apps/mobile test
-	pnpm exec eslint apps/mobile/src apps/mobile/plugins apps/mobile/test
+	pnpm exec turbo run lint:mobile typecheck:mobile test:mobile
 
 # App móvil: puertos del celular Android (USB) → host. Repetir tras reconectar el cable.
 mobile-android-reverse:

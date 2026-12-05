@@ -1,0 +1,33 @@
+# Catálogo → carrito → compra → pedido CONFIRMED (actualizado en vivo por SSE).
+# Requiere: stack arriba, `make seed`, Metro, adb reverse y una sesión ya iniciada.
+appId: dev.techstore.mobile
+name: Compra confirmada
+tags:
+  - compra
+env:
+  SKU: PER-LOG-MXM3S
+  QUERY: MX Master
+  PAY: tok_visa
+---
+- runFlow: subflows/open-app.yaml
+- runFlow: subflows/require-session.yaml
+- runFlow: subflows/empty-cart.yaml
+- tapOn:
+    id: catalog-search
+- inputText: ${QUERY}
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: add-${SKU}
+    timeout: 20000
+- tapOn:
+    id: add-${SKU}
+- tapOn:
+    id: tab-cart
+- assertVisible:
+    id: cart-qty-.*
+- runFlow: subflows/checkout.yaml
+- extendedWaitUntil:
+    visible:
+      id: order-status-CONFIRMED
+    timeout: 60000

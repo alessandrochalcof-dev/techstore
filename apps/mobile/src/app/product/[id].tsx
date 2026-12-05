@@ -63,17 +63,24 @@ export default function ProductScreen() {
           style={styles.qtyBtn}
           disabled={quantity >= MAX_QUANTITY}
           onPress={() => setQuantity((q) => q + 1)}
+          testID="product-qty-plus"
         />
       </View>
       <Button
         title="Agregar al carrito"
+        testID="product-add"
         onPress={() => {
           cartActions.add({ ...p, productId: p.id, quantity });
           setAdded(true);
         }}
       />
       {added ? (
-        <Button title="Ver carrito" variant="outline" onPress={() => router.navigate('/cart')} />
+        <Button
+          title="Ver carrito"
+          variant="outline"
+          onPress={() => router.navigate('/cart')}
+          testID="product-view-cart"
+        />
       ) : null}
     </ScrollView>
   );

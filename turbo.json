@@ -1,9 +1,40 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
-    "test": { "dependsOn": ["^build"] },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "test": {
+      "dependsOn": ["^build"]
+    },
     "lint": {},
-    "typecheck": { "dependsOn": ["^build"] }
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "//#lint:mobile": {
+      "inputs": [
+        "apps/mobile/**",
+        "!apps/mobile/node_modules/**",
+        "!apps/mobile/android/**",
+        "!apps/mobile/ios/**"
+      ]
+    },
+    "//#typecheck:mobile": {
+      "inputs": [
+        "apps/mobile/**",
+        "!apps/mobile/node_modules/**",
+        "!apps/mobile/android/**",
+        "!apps/mobile/ios/**"
+      ]
+    },
+    "//#test:mobile": {
+      "inputs": [
+        "apps/mobile/**",
+        "!apps/mobile/node_modules/**",
+        "!apps/mobile/android/**",
+        "!apps/mobile/ios/**"
+      ]
+    }
   }
 }

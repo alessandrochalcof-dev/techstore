@@ -1,0 +1,34 @@
+# Producto con 1 unidad (seed) pedido 2 veces: el inventario rechaza y el pedido termina CANCELLED.
+appId: dev.techstore.mobile
+name: Compra cancelada por stock
+tags:
+  - compra
+env:
+  SKU: GAM-SNY-PS5-SLIM
+  QUERY: PS5 Slim
+  PAY: tok_visa
+---
+- runFlow: subflows/open-app.yaml
+- runFlow: subflows/require-session.yaml
+- runFlow: subflows/empty-cart.yaml
+- tapOn:
+    id: catalog-search
+- inputText: ${QUERY}
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: product-${SKU}
+    timeout: 20000
+- tapOn:
+    id: product-${SKU}
+- tapOn:
+    id: product-qty-plus
+- tapOn:
+    id: product-add
+- tapOn:
+    id: product-view-cart
+- runFlow: subflows/checkout.yaml
+- extendedWaitUntil:
+    visible:
+      id: order-status-CANCELLED
+    timeout: 60000

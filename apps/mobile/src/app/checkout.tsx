@@ -99,6 +99,7 @@ export default function CheckoutScreen() {
             value={form.fullName}
             error={errors.fullName}
             onChangeText={(v) => update('fullName', v)}
+            testID="checkout-fullName"
             onSubmitEditing={() => refs.line1.current?.focus()}
           />
           <Field
@@ -109,6 +110,7 @@ export default function CheckoutScreen() {
             value={form.line1}
             error={errors.line1}
             onChangeText={(v) => update('line1', v)}
+            testID="checkout-line1"
             onSubmitEditing={() => refs.city.current?.focus()}
           />
           <Field
@@ -119,6 +121,7 @@ export default function CheckoutScreen() {
             value={form.city}
             error={errors.city}
             onChangeText={(v) => update('city', v)}
+            testID="checkout-city"
             onSubmitEditing={() => refs.phone.current?.focus()}
           />
           <Field
@@ -129,6 +132,7 @@ export default function CheckoutScreen() {
             value={form.phone}
             error={errors.phone}
             onChangeText={(v) => update('phone', v)}
+            testID="checkout-phone"
           />
           <Text style={styles.label}>Método de pago (simulado)</Text>
           {PaymentOptions.map((p) => (
@@ -137,6 +141,7 @@ export default function CheckoutScreen() {
               accessibilityRole="radio"
               accessibilityState={{ checked: form.paymentToken === p.token }}
               onPress={() => update('paymentToken', p.token)}
+              testID={`checkout-pay-${p.token}`}
               style={styles.radioRow}
             >
               <View style={[styles.radio, form.paymentToken === p.token && styles.radioOn]} />
@@ -148,6 +153,7 @@ export default function CheckoutScreen() {
               value={form.acceptTerms}
               onValueChange={(v) => update('acceptTerms', v)}
               accessibilityLabel="Acepto las condiciones de compra"
+              testID="checkout-terms"
               trackColor={{ true: colors.primary }}
             />
             <Text style={[styles.text, styles.flex]}>Acepto las condiciones de compra</Text>
@@ -183,6 +189,7 @@ export default function CheckoutScreen() {
           title={`Pagar ${formatPrice(totalCents)}`}
           loading={placeOrder.isPending}
           onPress={submit}
+          testID="checkout-submit"
         />
       </ScrollView>
     </KeyboardAvoidingView>

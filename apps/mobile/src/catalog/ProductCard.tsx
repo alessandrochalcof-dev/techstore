@@ -13,6 +13,7 @@ export function ProductCard({ product }: { product: Product }) {
       accessibilityRole="button"
       accessibilityLabel={`${product.name}, ${formatPrice(product.priceCents)}`}
       onPress={() => router.push(`/product/${product.id}`)}
+      testID={`product-${product.sku}`}
       style={({ pressed }) => [styles.card, pressed && { opacity: 0.85 }]}
     >
       <Image
@@ -32,6 +33,7 @@ export function ProductCard({ product }: { product: Product }) {
           <Button
             title="Agregar"
             style={styles.add}
+            testID={`add-${product.sku}`}
             onPress={() => cartActions.add({ ...product, productId: product.id, quantity: 1 })}
           />
         </View>

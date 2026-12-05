@@ -31,11 +31,16 @@ export default function TabsLayout() {
     >
       <Tabs.Screen
         name="catalog"
-        options={{ title: 'Catálogo', tabBarIcon: icon('grid-outline') }}
+        options={{
+          tabBarButtonTestID: 'tab-catalog',
+          title: 'Catálogo',
+          tabBarIcon: icon('grid-outline'),
+        }}
       />
       <Tabs.Screen
         name="cart"
         options={{
+          tabBarButtonTestID: 'tab-cart',
           title: 'Carrito',
           tabBarIcon: icon('cart-outline'),
           tabBarBadge: count > 0 ? count : undefined,
@@ -43,11 +48,19 @@ export default function TabsLayout() {
       />
       <Tabs.Screen
         name="orders"
-        options={{ title: 'Mis pedidos', tabBarIcon: icon('receipt-outline') }}
+        options={{
+          tabBarButtonTestID: 'tab-orders',
+          title: 'Mis pedidos',
+          tabBarIcon: icon('receipt-outline'),
+        }}
       />
       <Tabs.Screen
         name="profile"
-        options={{ title: 'Mi perfil', tabBarIcon: icon('person-outline') }}
+        options={{
+          tabBarButtonTestID: 'tab-profile',
+          title: 'Mi perfil',
+          tabBarIcon: icon('person-outline'),
+        }}
       />
     </Tabs>
   );

@@ -1,0 +1,37 @@
+# Desde el carrito: completa el envío, acepta términos, elige el token de pago ${PAY} y paga.
+appId: dev.techstore.mobile
+---
+- tapOn:
+    id: cart-checkout
+- tapOn:
+    id: checkout-fullName
+- eraseText
+- inputText: 'Ana Perez'
+- tapOn:
+    id: checkout-line1
+- eraseText
+- inputText: 'Av Universitaria 123'
+- tapOn:
+    id: checkout-city
+- eraseText
+- inputText: 'Lima'
+- tapOn:
+    id: checkout-phone
+- eraseText
+- inputText: '999888777'
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: checkout-terms
+- tapOn:
+    id: checkout-terms
+- scrollUntilVisible:
+    element:
+      id: checkout-pay-${PAY}
+- tapOn:
+    id: checkout-pay-${PAY}
+- scrollUntilVisible:
+    element:
+      id: checkout-submit
+- tapOn:
+    id: checkout-submit

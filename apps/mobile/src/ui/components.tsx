@@ -23,8 +23,10 @@ export function Button({
   disabled,
   loading,
   style,
+  testID,
 }: {
   title: string;
+  testID?: string;
   onPress: () => void;
   variant?: 'primary' | 'outline' | 'dark';
   disabled?: boolean;
@@ -38,6 +40,7 @@ export function Button({
       accessibilityState={{ disabled: off }}
       disabled={off}
       onPress={onPress}
+      testID={testID}
       style={({ pressed }) => [
         styles.button,
         styles[variant],
@@ -78,7 +81,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry: () => 
   return (
     <View style={styles.center}>
       <Text style={styles.errorText}>{errorMessage(error)}</Text>
-      <Button title="Reintentar" variant="outline" onPress={onRetry} />
+      <Button title="Reintentar" variant="outline" onPress={onRetry} testID="retry" />
     </View>
   );
 }
@@ -111,7 +114,7 @@ export function SignInPrompt({ title, text }: { title: string; text: string }) {
     <View style={styles.center}>
       <Text style={styles.title}>{title}</Text>
       <Text style={[styles.muted, styles.centerText]}>{text}</Text>
-      <Button title="Iniciar sesión" onPress={() => void login()} />
+      <Button title="Iniciar sesión" onPress={() => void login()} testID="sign-in" />
       {error ? <Text style={styles.errorText}>No se pudo iniciar sesión: {error}</Text> : null}
     </View>
   );

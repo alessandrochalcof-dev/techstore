@@ -42,13 +42,17 @@ export default function CartScreen() {
                   variant="outline"
                   style={styles.qtyBtn}
                   onPress={() => cartActions.setQuantity(item.productId, item.quantity - 1)}
+                  testID={`cart-minus-${item.productId}`}
                 />
-                <Text style={styles.qty}>{item.quantity}</Text>
+                <Text style={styles.qty} testID={`cart-qty-${item.productId}`}>
+                  {item.quantity}
+                </Text>
                 <Button
                   title="+"
                   variant="outline"
                   style={styles.qtyBtn}
                   onPress={() => cartActions.setQuantity(item.productId, item.quantity + 1)}
+                  testID={`cart-plus-${item.productId}`}
                 />
                 <Text style={styles.subtotal}>{formatPrice(item.priceCents * item.quantity)}</Text>
               </View>
@@ -61,9 +65,15 @@ export default function CartScreen() {
           <Text style={styles.muted}>
             Total ({count} {count === 1 ? 'producto' : 'productos'}) · Envío gratis
           </Text>
-          <Text style={styles.total}>{formatPrice(totalCents)}</Text>
+          <Text style={styles.total} testID="cart-total">
+            {formatPrice(totalCents)}
+          </Text>
         </View>
-        <Button title="Ir a pagar" onPress={() => router.push('/checkout')} />
+        <Button
+          title="Ir a pagar"
+          onPress={() => router.push('/checkout')}
+          testID="cart-checkout"
+        />
       </View>
     </View>
   );

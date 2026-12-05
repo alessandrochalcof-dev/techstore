@@ -41,6 +41,7 @@ export default function CatalogScreen() {
         placeholder="Nombre, marca o SKU…"
         placeholderTextColor={colors.subtle}
         accessibilityLabel="Buscar productos"
+        testID="catalog-search"
         returnKeyType="search"
         autoCorrect={false}
         maxLength={100}

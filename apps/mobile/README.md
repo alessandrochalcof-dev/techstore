@@ -145,3 +145,85 @@ make mobile-e2e
 
 `make mobile-e2e` reproduce el flujo PKCE de `techstore-mobile` contra el stack real y comprueba
 200 con token y 401 sin él, con `X-Client-Platform: android`.
+
+## Calidad
+
+| Qué                           | Cómo                                                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Jest + Testing Library        | `test/`: sesión (login, renovación, logout), cliente HTTP con renovación ante 401, carrito, estados, pantallas |
+| ESLint + Prettier + typecheck | tareas raíz de Turborepo `lint:mobile`, `typecheck:mobile`, `test:mobile`                                      |
+| Todo junto                    | `make mobile-check` (también lo ejecuta `make test`)                                                           |
+| CI                            | `.github/workflows/mobile.yml`: lo anterior + `./gradlew assembleDebug`; el APK queda como artefacto           |
+
+iOS **no** se compila en CI: `expo run:ios`/`xcodebuild` necesitan Xcode, que solo existe en runners
+macOS (más lentos y con cuota aparte). Se compila en local con el procedimiento de la sección iOS.
+
+## E2E con Maestro (celular Android por USB)
+
+Flows en `.maestro/`:
+
+| Flow                     | Recorrido                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| `compra-confirmada.yaml` | catálogo → busca "MX Master" → carrito → checkout → pedido **CONFIRMED** (SSE) |
+| `compra-sin-stock.yaml`  | PS5 Slim (1 unidad en el seed) ×2 → pedido **CANCELLED**                       |
+| `login.yaml`             | opcional (tag `login`, excluido por defecto), ver abajo                        |
+
+Los flows de compra **parten de una sesión ya iniciada**: el login se hace en el navegador del
+sistema (Custom Tab), fuera de la app, y su automatización no es estable (pantallas de Google,
+autocompletado, avisos del navegador). La sesión queda en SecureStore y los flows no borran el
+estado de la app (`clearState: false`), así que basta iniciar sesión una vez.
+
+1. Instalar Maestro: necesita Java 17 (ya instalado). Windows: descargar `maestro.zip` de
+   <https://github.com/mobile-dev-inc/maestro/releases/latest>, descomprimir en `C:\maestro` y
+   añadir `C:\maestro\maestro\bin` al PATH (en `~/.bashrc` de UCRT64:
+   `export PATH="/c/maestro/maestro/bin:$PATH"`). macOS/Linux:
+   `curl -fsSL "https://get.maestro.mobile.dev" | bash`.
+2. Stack arriba con datos (`make up`, `make seed`), celular conectado, `adb reverse`
+   (`bash apps/mobile/scripts/android-reverse.sh`) y Metro (`pnpm --dir apps/mobile start`).
+3. **Login a mano (una vez)**: en la app, pestaña **Perfil** → **Iniciar sesión** → usuario de
+   Keycloak o Google → vuelve a la app con el perfil cargado.
+4. Ejecutar:
+
+```bash
+maestro test apps/mobile/.maestro
+```
+
+Si falta la sesión, el flow se detiene en el paso `require-session` (botón "Iniciar sesión" visible).
+El flow `compra-sin-stock` necesita que el PS5 Slim siga con 1 unidad: tras ejecutarlo varias veces
+sigue igual (el stock se libera al cancelar); si alguien lo compró, `make seed` no lo repone y hay que
+recrear la BD de inventario (`make clean && make up && make seed`).
+
+Login automatizado (opcional, solo con usuario/contraseña de Keycloak; credenciales por variables,
+nunca en el repo):
+
+```bash
+maestro test --include-tags login -e KC_USER="$KC_USER" -e KC_PASSWORD="$KC_PASSWORD" apps/mobile/.maestro/login.yaml
+```
+
+## iOS (simulador) — preparado para el paso M4, sin ejecutar
+
+Requiere macOS con Xcode y CocoaPods. En el simulador `localhost` es el propio Mac, así que no hay
+`adb reverse`: la API va directa al WAF en `:443`.
+
+1. Generar los certificados de desarrollo como en el resto del proyecto (`make certs`) y levantar el
+   stack (`make up`, `make seed`).
+2. Arrancar un simulador y confiar en la CA local (solo el certificado público):
+
+```bash
+xcrun simctl boot "iPhone 16"
+```
+
+```bash
+xcrun simctl keychain booted add-root-cert infra/certs/ca.crt
+```
+
+3. Variables en `apps/mobile/.env`: `EXPO_PUBLIC_API_URL=https://localhost/api` (Keycloak sigue en
+   `https://localhost:8180/realms/techstore`).
+4. Compilar e instalar el dev client:
+
+```bash
+cd apps/mobile && npx expo run:ios
+```
+
+5. Comprobar login (redirect `techstore://auth/callback`), perfil 200/401 y una compra. Los flows de
+   Maestro también corren en el simulador (`maestro test apps/mobile/.maestro`).
