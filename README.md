@@ -45,6 +45,35 @@ Los crea Keycloak al importar `infra/keycloak/realm-techstore.json` con `ADMIN_*
 `tok_chargeDeclined` y `tok_insufficientFunds` rechazan (en el checkout, «Visa de prueba» /
 «Tarjeta rechazada»). La _PlayStation 5 Slim_ tiene 1 unidad para provocar el caso CANCELLED.
 
+### Login con Google (opcional, prueba manual)
+
+Keycloak actúa de intermediario (_identity brokering_): React, Kong y los servicios no cambian.
+Las E2E siguen usando cuentas locales.
+
+1. En [Google Cloud Console](https://console.cloud.google.com) crea un proyecto y configura la
+   pantalla de consentimiento: tipo **Externo**, modo **Prueba**, con tu correo como usuario
+   de prueba.
+2. En **Clientes → Crear cliente** (tipo **Aplicación web**), agrega este URI de
+   redireccionamiento autorizado:
+
+   ```
+   https://localhost:8180/realms/techstore/broker/google/endpoint
+   ```
+
+   (en general, `${KEYCLOAK_PUBLIC_URL}/realms/techstore/broker/google/endpoint`).
+
+3. En tu `.env`, que nunca se versiona, pon `GOOGLE_LOGIN_ENABLED=true` y los valores de
+   `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`.
+4. El realm se importa solo cuando se crea `keycloak_db`. Si el stack ya existía, ejecuta
+   `make clean && make up && make seed`.
+5. Abre https://localhost, pulsa **Iniciar sesión** y luego **Google**, y elige tu cuenta.
+   Volverás a la tienda con sesión iniciada y rol `customer`.
+6. Para comprobarlo, entra en **Mi cuenta** (la muestra `/api/auth/me` a través de Kong) y haz
+   una compra: debe pasar a CONFIRMED en vivo.
+
+Si tu correo de Google ya era una cuenta local, se vincula a esa misma cuenta: conservas tu
+usuario, tu `sub` y tus pedidos. Los correos que Google no marca como verificados se rechazan.
+
 ### URLs
 
 | Servicio                     | URL / puerto                                                               |

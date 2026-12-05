@@ -65,6 +65,56 @@ mismo origen (`/mfe/<remote>/remoteEntry.js`, `publicPath` fijo en Webpack). `co
 `/auth/silent-callback`, por eso `frame-src 'self'`). `style-src` necesita `'unsafe-inline'`
 porque `style-loader` inyecta los estilos de Tailwind como `<style>`.
 
+## Login con Google (identity brokering)
+
+Keycloak es el único emisor de tokens. Google solo autentica al usuario ante Keycloak:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Usuario
+  participant S as Shell
+  participant KC as Keycloak
+  participant G as Google
+  U->>S: Iniciar sesión
+  S->>KC: Authorization Code + PKCE (cliente techstore-web)
+  U->>KC: elige «Google»
+  KC->>G: OIDC (client_id de Google, scope openid profile email)
+  U->>G: se autentica en Google
+  G-->>KC: /realms/techstore/broker/google/endpoint?code=…
+  KC->>G: canjea el code (GOOGLE_CLIENT_SECRET) y valida el id_token de Google
+  KC->>KC: filtro email_verified=true · primer login: crea o vincula el usuario
+  KC-->>S: code → token RS256 de Keycloak (mismo iss, aud, roles)
+```
+
+- **Mismo token que con cuenta local.** La app nunca recibe tokens de Google. Keycloak emite su
+  token RS256 con la clave del realm, `iss` = `https://localhost:8180/realms/techstore`,
+  `aud` = `techstore-api` y `realm_access.roles`. Por eso Kong y los Guards lo validan igual, y
+  React, Kong y los servicios no cambian.
+- **Rol por defecto.** Un usuario nuevo creado desde Google recibe `default-roles-techstore`,
+  que incluye `customer`.
+- **Vinculación segura de cuentas.** El IdP `google` tiene el filtro `email_verified=true`
+  (`filteredByClaim`): Keycloak rechaza el login si Google no marca el correo como verificado,
+  antes de crear o vincular nada. El flujo propio `techstore first broker login` hace esto:
+  - `idp-create-user-if-unique`: crea el usuario si el correo es nuevo;
+  - si no, `idp-auto-link`: vincula la identidad de Google al usuario existente con ese correo.
+
+  Como solo llegan a ese paso los correos verificados por Google, la vinculación automática
+  nunca ocurre con un correo no verificado. `trustEmail` marca el correo como verificado en
+  Keycloak, porque Google ya lo verificó.
+
+- **Secretos.** El realm JSON solo tiene los marcadores `${GOOGLE_CLIENT_ID:}` y
+  `${GOOGLE_CLIENT_SECRET:}`; los valores vienen del `.env`, que no se versiona. Con
+  `GOOGLE_LOGIN_ENABLED=false` (por defecto) el proveedor queda desactivado y no aparece en el
+  login.
+- **Red y cabeceras.** Keycloak necesita salida HTTPS a `accounts.google.com`,
+  `oauth2.googleapis.com` y `www.googleapis.com`. La CSP del WAF no interviene: el paso a
+  Keycloak y a Google son navegaciones de nivel superior, y la página de login la sirve
+  Keycloak con sus propias cabeceras. Verificado con Playwright: el botón «Google» lleva a
+  `accounts.google.com/o/oauth2/v2/auth` con
+  `redirect_uri=https://localhost:8180/realms/techstore/broker/google/endpoint`, sin bloqueos
+  de CSP.
+
 ## Escaneo OWASP ZAP (baseline)
 
 `docs/zap-reporte.html`: `zap-baseline.py` contra `https://localhost` (imagen
