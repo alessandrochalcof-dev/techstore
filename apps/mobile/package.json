@@ -38,5 +38,14 @@
   },
   "jest": {
     "preset": "jest-expo"
+  },
+  "expo": {
+    "autolinking": {
+      "exclude": [
+        "react-native-worklets",
+        "react-native-reanimated",
+        "react-native-gesture-handler"
+      ]
+    }
   }
 }
