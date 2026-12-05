@@ -34,6 +34,32 @@ Para empezar de cero (borra BD, colas y Grafana): `make clean && make up && make
 > `docker compose down -v`; `make down -v` no sirve porque make toma `-v` como `--version`) y
 > luego `make up && make seed`.
 
+### Arranque en Windows (Git Bash, sin `make`)
+
+Probado con Git Bash y Docker Desktop. El repositorio fuerza fin de línea LF con
+`.gitattributes`, así que los scripts `.sh` funcionan en los contenedores aunque se clone en
+Windows. Ejecuta cada comando desde la carpeta del proyecto:
+
+```bash
+cp .env.example .env
+# Certificados: el openssl de Git Bash puede fallar, así que se generan dentro de un contenedor.
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/infra/certs:/certs" alpine:3.20 sh -c "apk add -q bash openssl && bash /certs/generate.sh"
+docker compose --env-file .env -f infra/docker-compose.yml up -d --build --wait
+MSYS_NO_PATHCONV=1 docker compose --env-file .env -f infra/docker-compose.yml exec -T catalog /catalog seed
+MSYS_NO_PATHCONV=1 docker compose --env-file .env -f infra/docker-compose.yml exec -T inventory /inventory seed
+```
+
+- `MSYS_NO_PATHCONV=1` evita que Git Bash convierta las rutas que empiezan por `/`.
+- Genera los certificados **antes** del primer `up`. Si Docker arranca sin ellos, crea carpetas
+  vacías en su lugar (por ejemplo, `infra/certs/ca.crt/`) y PostgreSQL termina con código 1.
+  El script elimina esas carpetas, así que basta con volver a ejecutarlo.
+- Para empezar de cero, sustituye `make clean` por
+  `docker compose --env-file .env -f infra/docker-compose.yml down -v`.
+- Si al iniciar sesión aparece "No se pudo contactar con Keycloak: Failed to fetch", el
+  navegador aún no confía en el certificado de `https://localhost:8180`. Instala
+  `infra/certs/ca.crt` en **Entidades de certificación raíz de confianza** (doble clic →
+  Instalar certificado) o, como mínimo, abre esa URL una vez y acepta el aviso.
+
 ### Usuarios de prueba (realm `techstore` de Keycloak)
 
 | Rol      | Email                   | Contraseña (`.env.example`) |
@@ -73,6 +99,13 @@ Las E2E siguen usando cuentas locales.
 
 Si tu correo de Google ya era una cuenta local, se vincula a esa misma cuenta: conservas tu
 usuario, tu `sub` y tus pedidos. Los correos que Google no marca como verificados se rechazan.
+
+Si Google responde **Error 401: invalid_client**, revisa que `GOOGLE_CLIENT_ID` sea solo el ID
+(`<números>-<letras>.apps.googleusercontent.com`), sin `http://`, sin `/` final, sin comillas
+ni espacios. Comprueba qué valor recibió Keycloak con
+`docker compose --env-file .env -f infra/docker-compose.yml exec keycloak printenv GOOGLE_CLIENT_ID`.
+Después de cambiar `.env`, recrea el stack con `make clean && make up && make seed`.
+Si el secreto llega a publicarse, rótalo en Google Cloud: agrega uno nuevo y elimina el anterior.
 
 ### URLs
 
