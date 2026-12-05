@@ -1,3 +1,6 @@
+/** Identifica a la web en las métricas (`client_platform`); la app móvil envía android o ios. */
+export const CLIENT_PLATFORM_HEADER = { 'X-Client-Platform': 'web' } as const;
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -70,6 +73,7 @@ export function createApiClient(deps: ApiClientDeps) {
       return fetchFn(`${deps.baseUrl}${path}`, {
         method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
         headers: {
+          ...CLIENT_PLATFORM_HEADER,
           Accept: 'application/json',
           ...(opts.body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),

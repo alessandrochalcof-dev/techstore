@@ -1,0 +1,136 @@
+# Reglas de alerta de TechStore. Severidad: critical (servicio caído o datos en riesgo) o
+# warning (degradación). Alertmanager agrupa por alertname + service y envía a alert-logger.
+groups:
+  - name: techstore-disponibilidad
+    rules:
+      # up == 0: el target existe pero no responde. absent(): los servicios se descubren por
+      # DNS, así que con el contenedor parado el target desaparece y no queda serie `up`.
+      - alert: ServiceDown
+        expr: |
+          up == 0
+          or absent(up{job="services", service="catalog"})
+          or absent(up{job="services", service="inventory"})
+          or absent(up{job="services", service="order"})
+          or absent(up{job="services", service="payment"})
+          or absent(up{job="services", service="notification"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Componente caído: {{ with $labels.service }}{{ . }}{{ else }}{{ $labels.job }}{{ end }} {{ $labels.instance }}'
+          description: 'Prometheus no puede leer sus métricas desde hace más de 1 minuto.'
+
+      - alert: PostgresDown
+        expr: pg_up == 0 or absent(pg_up)
+        for: 1m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: 'PostgreSQL no responde al exporter'
+          description: 'Ninguna escritura de pedidos, pagos o stock puede completarse.'
+
+      - alert: PostgresConnectionsNearLimit
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: 'PostgreSQL usa {{ $value | humanizePercentage }} de max_connections'
+          description: 'Revisa los pools de conexiones de los servicios antes de agotar el límite.'
+
+  - name: techstore-red
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          service:techstore_request_errors:ratio_rate5m > 0.05
+          and on (service) service:techstore_requests:rate5m > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.service }}: {{ $value | humanizePercentage }} de errores 5xx'
+          description: 'Más del 5 % de las peticiones terminan en error del servidor durante 5 minutos.'
+
+      - alert: HighLatencyP95
+        expr: service:techstore_request_latency_seconds:p95_5m > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.service }}: p95 de {{ $value | humanizeDuration }}'
+          description: 'El percentil 95 de la latencia supera 1 s durante 5 minutos.'
+
+  - name: techstore-event-bus
+    rules:
+      - alert: DLQNotEmpty
+        expr: max by (queue) (rabbitmq_detailed_queue_messages{queue=~".+\\.dlq"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: rabbitmq
+        annotations:
+          summary: 'DLQ {{ $labels.queue }} con {{ $value }} mensajes'
+          description: 'Hay eventos que agotaron los reintentos; revísalos y reenvíalos a mano.'
+
+      # Cola de trabajo (no DLQ ni de reintento) con más de 50 mensajes y creciendo 10 min.
+      - alert: RabbitQueueBacklog
+        expr: |
+          max by (queue) (rabbitmq_detailed_queue_messages{queue!~".+\\.(dlq|retry\\.[0-9]+)|amq\\..*"}) > 50
+          and
+          max by (queue) (deriv(rabbitmq_detailed_queue_messages{queue!~".+\\.(dlq|retry\\.[0-9]+)|amq\\..*"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          service: rabbitmq
+        annotations:
+          summary: 'La cola {{ $labels.queue }} crece sin parar ({{ $value }} mensajes)'
+          description: 'Los consumidores no dan abasto o están detenidos.'
+
+  - name: techstore-negocio
+    rules:
+      # El gauge ya cuenta solo los pedidos en PENDING desde hace más de 5 minutos.
+      - alert: OrdersStuckPending
+        expr: max(techstore_orders_pending_stuck) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: order
+        annotations:
+          summary: '{{ $value }} pedidos llevan más de 5 minutos en PENDING'
+          description: 'La saga no avanza: revisa Inventory, Payment, RabbitMQ y las DLQ.'
+
+      - alert: PaymentFailureSpike
+        expr: |
+          techstore:payments_failed:ratio_rate10m > 0.5
+          and on () sum(increase(techstore_payments_total{result="failed"}[10m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+          service: payment
+        annotations:
+          summary: 'El {{ $value | humanizePercentage }} de los cobros falla'
+          description: 'Más de la mitad de los cobros (y al menos 5) se rechazan en 10 minutos.'
+
+  - name: techstore-seguridad
+    rules:
+      - alert: WafBlockSpike
+        expr: sum(increase(techstore_waf_responses_total{status="403"}[5m])) > 20
+        for: 2m
+        labels:
+          severity: warning
+          service: waf
+        annotations:
+          summary: 'El WAF bloqueó {{ $value | printf "%.0f" }} peticiones en 5 minutos'
+          description: 'Posible escaneo o ataque: revisa el audit log de ModSecurity.'
+
+      - alert: KeycloakLoginFailuresSpike
+        expr: sum(increase(keycloak_user_events_total{event="login", error!=""}[5m])) > 10
+        for: 2m
+        labels:
+          severity: warning
+          service: keycloak
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} logins fallidos en 5 minutos'
+          description: 'Posible fuerza bruta o credential stuffing contra el realm techstore.'

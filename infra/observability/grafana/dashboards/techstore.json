@@ -103,7 +103,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(techstore_messages_published_total{result=\"ok\"}[5m]))",
+          "expr": "sum(increase(techstore_events_published_total{result=\"ok\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -153,7 +153,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(techstore_messages_consumed_total[5m]))",
+          "expr": "sum(increase(techstore_events_consumed_total[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -504,7 +504,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (service, routing_key) (increase(techstore_messages_published_total{result=\"ok\"}[5m]))",
+          "expr": "sum by (service, routing_key) (increase(techstore_events_published_total{result=\"ok\"}[5m]))",
           "legendFormat": "{{service}} → {{routing_key}}",
           "datasource": {
             "type": "prometheus",
@@ -553,7 +553,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (queue, result) (increase(techstore_messages_consumed_total[5m]))",
+          "expr": "sum by (queue, result) (increase(techstore_events_consumed_total[5m]))",
           "legendFormat": "{{queue}} ({{result}})",
           "datasource": {
             "type": "prometheus",

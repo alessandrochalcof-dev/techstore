@@ -4,39 +4,67 @@ global:
   scrape_interval: 5s
   evaluation_interval: 5s
 
+# Reglas de grabación y de alerta (promtool check rules en CI).
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# Alertmanager por HTTPS validando la CA local.
+alerting:
+  alertmanagers:
+    - scheme: https
+      tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: alertmanager }
+      static_configs: [{ targets: ['alertmanager:9093'] }]
+
 scrape_configs:
   # Descubrimiento por DNS de Docker: con `--scale order=3` se recogen las tres réplicas.
+  # La etiqueta `service` del target permite detectar un servicio sin réplicas (ServiceDown con
+  # absent()): con el contenedor parado el DNS no devuelve nada y no hay serie `up`.
   # Los servicios solo sirven HTTPS: DNS da IPs, así que el nombre a validar va en server_name
   # (un job por servicio; la etiqueta job queda en `services`).
   - job_name: services-order
+    honor_labels: true
     scheme: https
     tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: order }
     dns_sd_configs: [{ names: [order], type: A, port: 3000, refresh_interval: 15s }]
-    relabel_configs: [{ target_label: job, replacement: services }]
+    relabel_configs:
+      - { target_label: job, replacement: services }
+      - { target_label: service, replacement: order }
 
   - job_name: services-payment
+    honor_labels: true
     scheme: https
     tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: payment }
     dns_sd_configs: [{ names: [payment], type: A, port: 3000, refresh_interval: 15s }]
-    relabel_configs: [{ target_label: job, replacement: services }]
+    relabel_configs:
+      - { target_label: job, replacement: services }
+      - { target_label: service, replacement: payment }
 
   - job_name: services-notification
+    honor_labels: true
     scheme: https
     tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: notification }
     dns_sd_configs: [{ names: [notification], type: A, port: 3000, refresh_interval: 15s }]
-    relabel_configs: [{ target_label: job, replacement: services }]
+    relabel_configs:
+      - { target_label: job, replacement: services }
+      - { target_label: service, replacement: notification }
 
   - job_name: services-catalog
+    honor_labels: true
     scheme: https
     tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: catalog }
     dns_sd_configs: [{ names: [catalog], type: A, port: 8080, refresh_interval: 15s }]
-    relabel_configs: [{ target_label: job, replacement: services }]
+    relabel_configs:
+      - { target_label: job, replacement: services }
+      - { target_label: service, replacement: catalog }
 
   - job_name: services-inventory
+    honor_labels: true
     scheme: https
     tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: inventory }
     dns_sd_configs: [{ names: [inventory], type: A, port: 8081, refresh_interval: 15s }]
-    relabel_configs: [{ target_label: job, replacement: services }]
+    relabel_configs:
+      - { target_label: job, replacement: services }
+      - { target_label: service, replacement: inventory }
 
   # Kong: plugin prometheus en el Status API (HTTPS, solo red interna).
   - job_name: kong
@@ -74,11 +102,22 @@ scrape_configs:
     tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: redis-exporter }
     static_configs: [{ targets: ['redis-exporter:9121'] }]
 
-  # WAF: nginx-prometheus-exporter lee su stub_status interno (HTTPS).
+  # WAF: nginx-prometheus-exporter lee su stub_status interno (HTTPS) y waf-log-exporter
+  # cuenta las respuestas por código (403 = bloqueo de ModSecurity) a partir del access log.
   - job_name: waf
     scheme: https
     tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: waf-exporter }
     static_configs: [{ targets: ['waf-exporter:9113'] }]
+
+  - job_name: waf-responses
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: waf-log-exporter }
+    static_configs: [{ targets: ['waf-log-exporter:9114'] }]
+
+  - job_name: alertmanager
+    scheme: https
+    tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: alertmanager }
+    static_configs: [{ targets: ['alertmanager:9093'] }]
 
   # Contenedores: cAdvisor no sirve TLS; HTTP solo dentro de la red interna (decisión 103).
   - job_name: cadvisor

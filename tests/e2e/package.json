@@ -4,11 +4,12 @@
   "private": true,
   "description": "Pruebas end-to-end contra el stack levantado: saga (vía Kong), frontend (Playwright) y observabilidad",
   "scripts": {
-    "e2e": "node --test --test-concurrency=1 --test-timeout=120000 security.e2e.mjs tls.e2e.mjs saga.e2e.mjs observability.e2e.mjs shop.e2e.mjs frontend.e2e.mjs",
+    "e2e": "node --test --test-concurrency=1 --test-timeout=120000 security.e2e.mjs tls.e2e.mjs saga.e2e.mjs observability.e2e.mjs metrics.e2e.mjs shop.e2e.mjs frontend.e2e.mjs",
     "e2e:saga": "node --test --test-timeout=90000 saga.e2e.mjs",
     "e2e:frontend": "node --test --test-timeout=90000 frontend.e2e.mjs",
     "e2e:shop": "node --test --test-timeout=120000 shop.e2e.mjs",
     "e2e:observability": "node --test --test-timeout=120000 observability.e2e.mjs",
+    "e2e:metrics": "node --test --test-timeout=120000 metrics.e2e.mjs",
     "e2e:tls": "node --test --test-timeout=60000 tls.e2e.mjs",
     "e2e:security": "node --test --test-timeout=60000 security.e2e.mjs",
     "e2e:security-tls": "node --test --test-concurrency=1 --test-timeout=60000 security.e2e.mjs tls.e2e.mjs"

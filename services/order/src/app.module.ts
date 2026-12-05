@@ -11,6 +11,7 @@ import { AppConfig, CONFIG, loadConfig } from './config';
 import { typeOrmOptions } from './database/typeorm-options';
 import { HealthController } from './health/health.controller';
 import { OrdersController } from './orders/orders.controller';
+import { OrdersMetricsSource } from './orders/orders.metrics';
 import { OrdersRepository } from './orders/orders.repository';
 import { OrdersService } from './orders/orders.service';
 import { SagaConsumer } from './orders/saga.consumer';
@@ -51,6 +52,7 @@ export class AppModule {
         CatalogClient,
         InventoryClient,
         OrdersRepository,
+        OrdersMetricsSource,
         OrdersService,
         SagaConsumer,
         ...overrides,

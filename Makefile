@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test
 
 .env:
 	cp .env.example .env
@@ -49,7 +49,19 @@ seed: .env
 
 # Falla si algún target de Prometheus no está `up` (requiere `make up`).
 metrics-check:
-	node infra/observability/metrics-check.mjs
+	node infra/prometheus/metrics-check.mjs
+
+# promtool check config/rules y amtool check-config (también en CI).
+prom-check:
+	infra/prometheus/check.sh
+
+# Genera una compra y comprueba que los contadores de negocio suben (requiere make up y seed).
+metrics-e2e:
+	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt pnpm --filter @techstore/e2e e2e:metrics
+
+# Detiene Inventory y espera ServiceDown en Alertmanager y en alert-logger (unos 2 minutos).
+alert-test:
+	COMPOSE="$(COMPOSE)" NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt node tests/alerts/service-down.mjs
 
 logs:
 	$(COMPOSE) logs -f --tail=100

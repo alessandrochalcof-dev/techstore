@@ -1,3 +1,5 @@
+import { CLIENT_PLATFORM_HEADER } from '@techstore/session';
+
 const API_URL: string = __API_URL__;
 
 export interface Product {
@@ -32,7 +34,9 @@ export const PAGE_SIZE = 12;
 export class NotFoundError extends Error {}
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { headers: { Accept: 'application/json' } });
+  const res = await fetch(`${API_URL}${path}`, {
+    headers: { ...CLIENT_PLATFORM_HEADER, Accept: 'application/json' },
+  });
   if (res.status === 404) throw new NotFoundError('Producto no encontrado');
   if (!res.ok) throw new Error(`El catálogo respondió ${res.status}`);
   return (await res.json()) as T;

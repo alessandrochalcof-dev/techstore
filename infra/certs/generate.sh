@@ -11,7 +11,8 @@ RENEW_BEFORE=$((30 * 24 * 3600))
 
 # Componente → nombres DNS en la red de Docker (además de localhost y 127.0.0.1).
 COMPONENTS=(waf kong keycloak rabbitmq postgres catalog inventory order payment notification
-  shell mfe-catalog mfe-cart mfe-orders postgres-exporter redis-exporter waf-exporter)
+  shell mfe-catalog mfe-cart mfe-orders postgres-exporter redis-exporter waf-exporter
+  waf-log-exporter alertmanager alert-logger)
 
 log() { printf '[certs] %s\n' "$*"; }
 

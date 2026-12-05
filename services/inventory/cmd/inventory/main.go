@@ -100,7 +100,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		queue, key string
 		handle     events.Handler
 	}{
-		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log).Handle},
+		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log, metrics.StockReservations).Handle},
 		{events.PaymentApprovedQueue, events.PaymentApproved, payments.Approved},
 		{events.PaymentFailedQueue, events.PaymentFailed, payments.Failed},
 	}

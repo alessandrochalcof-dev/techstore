@@ -1,0 +1,68 @@
+# Reglas de grabación: RED por servicio y por plataforma, y embudo de negocio.
+# Los dashboards y las alertas usan estas series (más baratas que recalcular cada vez).
+groups:
+  - name: techstore-red
+    rules:
+      # Peticiones/s por servicio: HTTP en los servicios REST y gRPC en inventory.
+      - record: service:techstore_requests:rate5m
+        expr: |
+          sum by (service) (rate(techstore_http_requests_total[5m]))
+          or
+          sum by (service) (rate(techstore_grpc_requests_total[5m]))
+
+      # Errores del servidor: HTTP 5xx; en gRPC, los códigos que equivalen a un 5xx. Sin errores
+      # la serie vale 0 (no desaparece) para que paneles y ratios muestren un valor.
+      - record: service:techstore_request_errors:rate5m
+        expr: |
+          sum by (service) (rate(techstore_http_requests_total{status=~"5.."}[5m]))
+          or
+          sum by (service) (rate(techstore_grpc_requests_total{code=~"Internal|Unknown|Unavailable|DataLoss|DeadlineExceeded"}[5m]))
+          or
+          service:techstore_requests:rate5m * 0
+
+      - record: service:techstore_request_errors:ratio_rate5m
+        expr: |
+          service:techstore_request_errors:rate5m
+          / on (service)
+          (service:techstore_requests:rate5m > 0)
+
+      - record: service:techstore_request_latency_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(techstore_http_request_duration_seconds_bucket[5m])))
+          or
+          histogram_quantile(0.95, sum by (service, le) (rate(techstore_grpc_request_duration_seconds_bucket[5m])))
+
+      # Por plataforma del cliente (web | android | ios | unknown).
+      - record: client_platform:techstore_requests:rate5m
+        expr: |
+          sum by (client_platform) (rate(techstore_http_requests_total[5m]))
+          or
+          sum by (client_platform) (rate(techstore_grpc_requests_total[5m]))
+
+      - record: client_platform:techstore_request_errors:rate5m
+        expr: |
+          sum by (client_platform) (rate(techstore_http_requests_total{status=~"5.."}[5m]))
+          or
+          client_platform:techstore_requests:rate5m * 0
+
+      - record: service_client_platform:techstore_requests:rate5m
+        expr: sum by (service, client_platform) (rate(techstore_http_requests_total[5m]))
+
+  - name: techstore-negocio
+    rules:
+      - record: techstore:orders_created:increase1h
+        expr: sum(increase(techstore_orders_created_total[1h]))
+
+      - record: status:techstore_order_status_changes:increase1h
+        expr: sum by (status) (increase(techstore_order_status_changes_total[1h]))
+
+      - record: result:techstore_payments:increase1h
+        expr: sum by (result) (increase(techstore_payments_total[1h]))
+
+      - record: techstore:payments_failed:ratio_rate10m
+        expr: |
+          sum(rate(techstore_payments_total{result="failed"}[10m]))
+          / (sum(rate(techstore_payments_total[10m])) > 0)
+
+      - record: techstore:order_confirmation_seconds:p95_1h
+        expr: histogram_quantile(0.95, sum by (le) (rate(techstore_order_confirmation_seconds_bucket[1h])))

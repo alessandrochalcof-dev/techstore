@@ -1,0 +1,25 @@
+# Alertmanager de TechStore: agrupa, inhibe y envía cada notificación al webhook de
+# alert-logger (HTTPS con la CA local), que la registra en JSON. El correo está simulado.
+route:
+  receiver: alert-logger
+  group_by: [alertname, service]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: alert-logger
+    webhook_configs:
+      - url: https://alert-logger:8443/alerts
+        send_resolved: true
+        http_config:
+          tls_config: { ca_file: /etc/techstore/tls/ca.crt, server_name: alert-logger }
+
+inhibit_rules:
+  # Si un servicio está caído, sus errores y su latencia son consecuencia: solo avisa ServiceDown.
+  - source_matchers: [alertname = ServiceDown]
+    target_matchers: [alertname =~ "HighErrorRate|HighLatencyP95"]
+    equal: [service]
+  # Con PostgreSQL caído, toda advertencia (pedidos atascados, errores…) es consecuencia.
+  - source_matchers: [alertname = PostgresDown]
+    target_matchers: [severity = warning]

@@ -97,7 +97,7 @@ func (b *Bus) PublishEvent(ctx context.Context, e Envelope) (err error) {
 			span.SetStatus(otelcodes.Error, err.Error())
 		}
 		if b.metrics != nil {
-			b.metrics.MessagesPublished.WithLabelValues(e.Type, result).Inc()
+			b.metrics.EventsPublished.WithLabelValues(e.Type, result).Inc()
 		}
 		span.End()
 	}()
@@ -203,7 +203,7 @@ func (b *Bus) handle(ctx context.Context, queue string, d amqp.Delivery, h Handl
 		span.SetStatus(otelcodes.Error, result)
 	}
 	if b.metrics != nil {
-		b.metrics.MessagesConsumed.WithLabelValues(queue, d.RoutingKey, result).Inc()
+		b.metrics.EventsConsumed.WithLabelValues(queue, d.RoutingKey, result).Inc()
 	}
 }
 
