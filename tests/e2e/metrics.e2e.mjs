@@ -116,9 +116,16 @@ describe('Dashboards de Grafana', () => {
         if (panel.type === 'row' || MAY_BE_EMPTY.has(panel.title)) continue;
         for (const { expr } of panel.targets) {
           const q = expr.replaceAll('$__range', '1h');
-          const res = await fetch(`${PROMETHEUS}/api/v1/query?query=${encodeURIComponent(q)}`);
-          const { data } = await res.json();
-          assert.ok(data.result.length > 0, `${uid} · ${panel.title}: sin datos (${q})`);
+          // rate()/increase() necesitan dos muestras de la serie: en un stack recién creado el
+          // contador nace con la compra, así que se espera a los siguientes scrapes (cada 5 s).
+          let result = [];
+          for (let deadline = Date.now() + 60000; Date.now() < deadline;) {
+            const res = await fetch(`${PROMETHEUS}/api/v1/query?query=${encodeURIComponent(q)}`);
+            result = (await res.json()).data.result;
+            if (result.length > 0) break;
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+          assert.ok(result.length > 0, `${uid} · ${panel.title}: sin datos (${q})`);
         }
       }
     }

@@ -121,6 +121,7 @@ Si el secreto llega a publicarse, rótalo en Google Cloud: agrega uno nuevo y el
 | **Grafana** (solo loopback)  | http://127.0.0.1:3300 (`GRAFANA_ADMIN_*` del `.env`)                       |
 | **Jaeger** (solo loopback)   | http://127.0.0.1:16686                                                     |
 | Prometheus (solo loopback)   | http://127.0.0.1:9090                                                      |
+| Alertmanager (solo loopback) | https://127.0.0.1:9093                                                     |
 
 Solo el WAF (80/443) y Keycloak (8180) se publican. Kong, los microservicios, las SPAs,
 PostgreSQL, RabbitMQ y Redis viven solo en la red de Docker (para inspeccionarlos:
@@ -309,12 +310,22 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
 
 ## Observabilidad
 
+Prometheus, Alertmanager (con `alert-logger`), Grafana, los exporters y cAdvisor se levantan con el
+resto del stack (`make up`); no hay un paso aparte. Para comprobarlos:
+
+```bash
+make prom-check && make metrics-check && make metrics-e2e
+```
+
+Para levantar solo esa parte (con el stack ya construido):
+`docker compose up -d prometheus alertmanager alert-logger grafana`.
+
 | Herramienta        | URL                                                                       | Qué muestra                                                                                                                                                                             |
 | ------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Grafana            | http://localhost:3300                                                     | Carpeta **TechStore**: visión general (inicio), RED por servicio y plataforma, Negocio, Infraestructura y Seguridad. Usuario `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` del `.env` |
-| Jaeger             | http://localhost:16686                                                    | Trazas distribuidas (OpenTelemetry)                                                                                                                                                     |
-| Alertmanager       | https://localhost:9093                                                    | Alertas activas, agrupadas e inhibidas; cada notificación va a `alert-logger` (`docker compose logs alert-logger`)                                                                      |
-| Prometheus         | http://localhost:9090                                                     | Métricas en bruto y estado de los targets (`/targets`); `make metrics-check` falla si alguno no está `up`                                                                               |
+| Grafana            | http://127.0.0.1:3300                                                     | Carpeta **TechStore**: visión general (inicio), RED por servicio y plataforma, Negocio, Infraestructura y Seguridad. Usuario `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` del `.env` |
+| Jaeger             | http://127.0.0.1:16686                                                    | Trazas distribuidas (OpenTelemetry)                                                                                                                                                     |
+| Alertmanager       | https://127.0.0.1:9093                                                    | Alertas activas, agrupadas e inhibidas; cada notificación va a `alert-logger` (`docker compose logs alert-logger`)                                                                      |
+| Prometheus         | http://127.0.0.1:9090                                                     | Métricas en bruto y estado de los targets (`/targets`); `make metrics-check` falla si alguno no está `up`                                                                               |
 | RabbitMQ (gestión) | solo red interna (`docker compose exec rabbitmq rabbitmqctl list_queues`) | Colas, DLQ y mensajes                                                                                                                                                                   |
 
 - **Logs**: todos en JSON por stdout (`make logs`). Cada línea lleva `correlationId` (lo genera
@@ -330,13 +341,15 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
   - 4 dashboards provisionados;
   - 10 consultas PromQL de ejemplo.
 - **Scraping** (`infra/prometheus/prometheus.yml`): un job por componente por la red
-  interna. Son 14 targets:
+  interna. Son 16 targets:
   - Servicios: order, payment, notification, catalog e inventory.
   - Kong, a través de su Status API.
   - Keycloak (`KC_METRICS_ENABLED`).
   - RabbitMQ: un job con las métricas generales y otro con las de cada cola.
   - PostgreSQL y Redis, con `postgres-exporter` y `redis-exporter`.
-  - El WAF, con `nginx-prometheus-exporter` sobre un `stub_status` interno.
+  - El WAF, con `nginx-prometheus-exporter` sobre un `stub_status` interno, y sus respuestas
+    (bloqueos 403/405/413) con `waf-log-exporter`.
+  - Alertmanager.
   - Los contenedores, con cAdvisor.
   - El propio Prometheus.
 
@@ -361,35 +374,40 @@ varias peticiones a la vez), reintenta una vez y, si no puede, cierra la sesión
 
 ## Comandos
 
-| Comando              | Qué hace                                                                                                         |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `make certs`         | Crea la CA local y los certificados que falten o caduquen (idempotente)                                          |
-| `make up`            | Construye y levanta todo el stack y espera a que esté sano                                                       |
-| `make down`          | Detiene los contenedores (conserva volúmenes)                                                                    |
-| `make clean`         | `docker compose down -v`: borra también los volúmenes (`make down -v` no sirve: make toma `-v` como `--version`) |
-| `make seed`          | 30 productos y su stock (idempotente); los usuarios vienen del realm                                             |
-| `make test`          | Unitarias + contrato + integración + e2e; requiere `make up` y `make seed`                                       |
-| `make e2e`           | Solo las e2e contra el stack levantado (incluye las de seguridad)                                                |
-| `make security`      | Solo las pruebas de seguridad (WAF, HTTPS, JWT, puertos, TLS)                                                    |
-| `make load`          | Prueba de carga k6 sobre `POST /api/orders`                                                                      |
-| `make prom-check`    | `promtool check config`, `promtool check rules` y `amtool check-config` (también en CI)                          |
-| `make metrics-e2e`   | Compra y comprueba que los contadores de negocio y los paneles de Grafana tienen datos                           |
-| `make alert-test`    | Detiene Inventory y verifica ServiceDown en Alertmanager y en alert-logger (unos 2 min)                          |
-| `make metrics-check` | Consulta `/api/v1/targets` de Prometheus y falla si algún target no está `up` (espera hasta 90 s)                |
-| `make logs`          | Sigue los logs de todos los contenedores                                                                         |
+| Comando                       | Qué hace                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `make certs`                  | Crea la CA local y los certificados que falten o caduquen (idempotente)                                          |
+| `make up`                     | Construye y levanta todo el stack y espera a que esté sano                                                       |
+| `make down`                   | Detiene los contenedores (conserva volúmenes)                                                                    |
+| `make clean`                  | `docker compose down -v`: borra también los volúmenes (`make down -v` no sirve: make toma `-v` como `--version`) |
+| `make seed`                   | 30 productos y su stock (idempotente); los usuarios vienen del realm                                             |
+| `make test`                   | Unitarias + contrato + integración + e2e; requiere `make up` y `make seed`                                       |
+| `make e2e`                    | Solo las e2e contra el stack levantado (incluye las de seguridad)                                                |
+| `make security`               | Solo las pruebas de seguridad (WAF, HTTPS, JWT, puertos, TLS)                                                    |
+| `make load`                   | Prueba de carga k6 sobre `POST /api/orders`                                                                      |
+| `make prom-check`             | `promtool check config`, `promtool check rules` y `amtool check-config` (también en CI)                          |
+| `make metrics-e2e`            | Compra y comprueba que los contadores de negocio y los paneles de Grafana tienen datos                           |
+| `make alert-test`             | Detiene Inventory y verifica ServiceDown en Alertmanager y en alert-logger (unos 2 min)                          |
+| `make metrics-check`          | Consulta `/api/v1/targets` de Prometheus y falla si algún target no está `up` (espera hasta 90 s)                |
+| `make logs`                   | Sigue los logs de todos los contenedores                                                                         |
+| `make mobile-check`           | App móvil: ESLint, Prettier, typecheck y Jest (también dentro de `make test`)                                    |
+| `make mobile-e2e`             | Flujo de la app contra el stack como Android: login PKCE, compra en vivo y `client_platform="android"`           |
+| `make mobile-e2e-ios`         | Lo mismo identificándose como iOS (`client_platform="ios"`)                                                      |
+| `make mobile-android-reverse` | Puertos del celular Android (USB) → WAF, Keycloak y Metro del PC                                                 |
 
 Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen está vacío.
 
 ## Pruebas
 
-| Nivel       | Qué cubre                                                                                                                                                                                                                                                                                                             | Cómo                                              |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Unitarias   | Servicios, guards, saga, reintentos/DLQ, métricas, frontend (Vitest/Jest/`go test`)                                                                                                                                                                                                                                   | `pnpm test`                                       |
-| Contrato    | Esquemas de eventos de `packages/contracts`: cada consumer (Order, Payment, Notification y el de Go en Inventory) acepta los ejemplos publicados y rechaza como error permanente los que rompen el contrato; los producers (Order, Inventory) emiten eventos válidos                                                  | dentro de `pnpm test`                             |
-| Integración | Cada servicio con su Postgres/RabbitMQ/Redis reales (Testcontainers)                                                                                                                                                                                                                                                  | `pnpm --filter @techstore/<svc> test:integration` |
-| E2E         | Saga vía WAF y Kong; login y registro en Keycloak (Playwright); observabilidad (traza única, métricas, logs); navegador con Playwright: registro → compra CONFIRMED, stock insuficiente → CANCELLED, remotes caídos (catálogo, carrito, pedidos) sin tumbar el resto                                                  | `make e2e`                                        |
-| Seguridad   | `security.e2e.mjs`: SQLi/XSS → 403 del WAF, métodos no usados → 405, cuerpo > 1 MiB → 413, HTTP → HTTPS, cabeceras (HSTS, CSP…), token expirado/manipulado/otra clave/otro realm → 401, ningún puerto interno abierto. `tls.e2e.mjs`: Postgres, RabbitMQ, gRPC y HTTPS internos rechazan clientes sin la CA o sin TLS | `make security`                                   |
-| Carga       | k6 sobre `POST /api/orders` (umbrales: p95 < 500 ms, sin 5xx)                                                                                                                                                                                                                                                         | `make load`                                       |
+| Nivel       | Qué cubre                                                                                                                                                                                                                                                                                                             | Cómo                                                                        |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Unitarias   | Servicios, guards, saga, reintentos/DLQ, métricas, frontend (Vitest/Jest/`go test`)                                                                                                                                                                                                                                   | `pnpm test`                                                                 |
+| Contrato    | Esquemas de eventos de `packages/contracts`: cada consumer (Order, Payment, Notification y el de Go en Inventory) acepta los ejemplos publicados y rechaza como error permanente los que rompen el contrato; los producers (Order, Inventory) emiten eventos válidos                                                  | dentro de `pnpm test`                                                       |
+| Integración | Cada servicio con su Postgres/RabbitMQ/Redis reales (Testcontainers)                                                                                                                                                                                                                                                  | `pnpm --filter @techstore/<svc> test:integration`                           |
+| E2E         | Saga vía WAF y Kong; login y registro en Keycloak (Playwright); observabilidad (traza única, métricas, logs); navegador con Playwright: registro → compra CONFIRMED, stock insuficiente → CANCELLED, remotes caídos (catálogo, carrito, pedidos) sin tumbar el resto                                                  | `make e2e`                                                                  |
+| Seguridad   | `security.e2e.mjs`: SQLi/XSS → 403 del WAF, métodos no usados → 405, cuerpo > 1 MiB → 413, HTTP → HTTPS, cabeceras (HSTS, CSP…), token expirado/manipulado/otra clave/otro realm → 401, ningún puerto interno abierto. `tls.e2e.mjs`: Postgres, RabbitMQ, gRPC y HTTPS internos rechazan clientes sin la CA o sin TLS | `make security`                                                             |
+| Móvil       | Jest + Testing Library (sesión, cliente HTTP con renovación, carrito, pantallas, config de Android/iOS); e2e de la API como Android e iOS; Maestro en el celular (`apps/mobile/.maestro`)                                                                                                                             | `make mobile-check`, `make mobile-e2e`, `maestro test apps/mobile/.maestro` |
+| Carga       | k6 sobre `POST /api/orders` (umbrales: p95 < 500 ms, sin 5xx)                                                                                                                                                                                                                                                         | `make load`                                                                 |
 
 - Playwright: la primera vez, `pnpm --filter @techstore/e2e exec playwright install chromium`.
 - Contratos para otros lenguajes: `pnpm --filter @techstore/contracts export` regenera
@@ -398,7 +416,9 @@ Las bases se crean con `infra/postgres/init-databases.sh` solo cuando el volumen
 - **CI** (`.github/workflows/ci.yml`): lint + tipos + formato, unitarias y de contrato,
   integración por servicio (matriz), build de las imágenes (caché de buildx) y, si todo pasa,
   `make certs`, el stack completo, las pruebas de seguridad, las E2E (login por Keycloak) y una
-  carga corta de k6.
+  carga corta de k6. El job `prometheus` valida la configuración con `promtool` y `amtool`.
+- **CI móvil** (`.github/workflows/mobile.yml`): lint, typecheck y Jest de la app y el APK de debug
+  (`./gradlew assembleDebug`) como artefacto. iOS no se compila en CI (requiere runner macOS).
 
 ### Carga con k6 y escalado horizontal
 
@@ -446,9 +466,37 @@ docs/       decisiones y documentación
 Schema (`schemas/`) con ejemplos válidos e inválidos (`fixtures/`) para la prueba de contrato. `proto/inventory.proto`
 define `CheckStock`, `ReserveStock` y `ReleaseStock`.
 
-## App móvil (Android físico por USB)
+## App móvil (Android e iOS)
 
-`apps/mobile` (Expo + React Native) usa la misma API por el WAF y el login de Keycloak (cliente
-`techstore-mobile`, PKCE). Requisitos, instalación de la CA en el celular, HSTS y comandos en
-[apps/mobile/README.md](apps/mobile/README.md). Resumen: `make mobile-android-reverse` (repetir al
-reconectar el cable) y `cd apps/mobile && REACT_NATIVE_PACKAGER_HOSTNAME=localhost npx expo run:android --device`.
+`apps/mobile` (Expo + React Native) es un cliente más de la misma API: entra por el WAF, inicia
+sesión en Keycloak (cliente público `techstore-mobile`, Authorization Code + PKCE, redirect
+`techstore://auth/callback`) y envía `X-Client-Platform: android | ios`. Detalle completo en
+[apps/mobile/README.md](apps/mobile/README.md).
+
+**Android (celular físico por USB)**: instalar `infra/certs/ca.crt` en el celular como
+certificado de usuario (solo debug, ver [docs/seguridad.md](docs/seguridad.md)) y luego:
+
+```bash
+pnpm --dir apps/mobile install
+```
+
+```bash
+make mobile-android-reverse
+```
+
+```bash
+cd apps/mobile && REACT_NATIVE_PACKAGER_HOSTNAME=localhost npx expo run:android --device
+```
+
+`make mobile-android-reverse` se repite cada vez que se reconecta el cable.
+
+**iOS (simulador, requiere macOS con Xcode)**: el simulador comparte la red del Mac, así que no
+hay `adb reverse`:
+
+```bash
+xcrun simctl keychain booted add-root-cert infra/certs/ca.crt
+```
+
+```bash
+cd apps/mobile && npx expo run:ios
+```

@@ -7,6 +7,8 @@ anterior.
 
 ```mermaid
 flowchart LR
+    M[App móvil<br/>Android · iOS] -- "HTTPS (CA local solo en debug)" --> W
+    M -- "OIDC: Code + PKCE<br/>navegador del sistema" --> KC
     B[Navegador] -- "HTTPS 443<br/>(80 → 301)" --> W[WAF<br/>nginx + ModSecurity + OWASP CRS]
     B -- "HTTPS 8180<br/>OIDC: Code + PKCE" --> KC[Keycloak<br/>realm techstore]
     W -- "HTTPS (CA local)" --> S[Shell y remotes<br/>/ y /mfe/*]
@@ -131,6 +133,36 @@ riesgo alto**, 59 comprobaciones superadas. Alertas restantes, aceptadas:
 docker run --rm --network host -v "$PWD/docs:/zap/wrk:rw" zaproxy/zap-stable \
   zap-baseline.py -t https://localhost -r zap-reporte.html -I
 ```
+
+## App móvil: confianza en la CA local (solo en desarrollo)
+
+La CA de `infra/certs` es de desarrollo, así que el sistema no la conoce. La app la acepta **solo en
+builds de desarrollo**, sin desactivar la verificación de certificados (prohibidos
+`insecure_skip_verify`, `rejectUnauthorized: false` y similares). Al celular o al simulador solo
+viaja `ca.crt` (público); `ca.key` nunca sale del PC ni entra al repo.
+
+| Plataforma      | Cómo se confía                                                                                                                                                                                                                                                                                                                                                | Por qué solo en desarrollo                                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Android         | Se instala `ca.crt` como **certificado de usuario** (Ajustes → Seguridad → Cifrado y credenciales). El plugin `plugins/with-android-network-security.js` genera `network_security_config.xml`: las CA de usuario solo se aceptan dentro de `<debug-overrides>`, y HTTP en claro solo hacia `localhost` (Metro). Lo comprueba `test/network-security.test.ts`. | En la build **release**, la configuración solo admite CA del sistema y nada en claro: una CA instalada por el usuario (o por malware) no sirve para interceptar la app en producción. |
+| iOS (simulador) | `xcrun simctl keychain booted add-root-cert infra/certs/ca.crt` la añade al llavero **de ese simulador**. ATS queda activo (`NSAllowsArbitraryLoads: false`); solo `NSAllowsLocalNetworking` para Metro en desarrollo. Lo comprueba `test/ios-config.test.ts`.                                                                                                | El certificado vive solo en el simulador de desarrollo. En producción el servidor usaría un certificado de una CA pública y la app no necesitaría ninguna excepción.                  |
+
+Los tokens de la app se guardan en `expo-secure-store` (Keystore en Android, Keychain en iOS), nunca
+en AsyncStorage. El login usa el navegador del sistema (Custom Tabs / `ASWebAuthenticationSession`) con
+PKCE: la app nunca ve la contraseña. El SSE lleva el token en `Authorization`, nunca en la URL.
+
+## Por qué `/metrics` no es público
+
+Las métricas revelan topología, versiones, rutas, volúmenes de pedidos y errores: información útil
+para un atacante (reconocimiento) y, en algunos exporters, costosa de generar (posible DoS).
+
+- **WAF**: responde 404 a cualquier ruta que sea o termine en `/metrics`.
+- **Kong**: una ruta regex de alta prioridad devuelve 404 para `/metrics` aunque el WAF fallara
+  (defensa en profundidad).
+- **Red**: los servicios y exporters no publican puertos; Prometheus los scrapea por la red interna
+  de Docker con TLS (`ca_file`).
+- **Herramientas**: Prometheus (9090), Alertmanager (9093) y Grafana (3300) solo escuchan en
+  `127.0.0.1` del equipo de desarrollo.
+- Lo verifican `make security` y `make metrics-check`.
 
 ## Pruebas automatizadas
 
