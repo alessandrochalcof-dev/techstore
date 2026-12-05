@@ -53,6 +53,8 @@ for name in "${COMPONENTS[@]}"; do
     continue
   fi
   log "$name: generando"
+  # Si Docker arrancó antes que este script, creó carpetas vacías en lugar de tls.crt/tls.key.
+  rm -rf "${DIR:?}/$name"
   mkdir -p "$DIR/$name"
   ext="$(mktemp)"
   cat >"$ext" <<EXT
@@ -63,10 +65,12 @@ subjectAltName=DNS:$name,DNS:techstore-$name-1,DNS:localhost,IP:127.0.0.1
 EXT
   openssl req -new -nodes -newkey rsa:2048 -sha256 \
     -keyout "$DIR/$name/tls.key" -out "$DIR/$name/tls.csr" \
-    -subj "/O=TechStore Dev/CN=$name" 2>/dev/null
+    -subj "/O=TechStore Dev/CN=$name" 2>/dev/null ||
+    { log "error: openssl no pudo crear la llave de $name"; exit 1; }
   openssl x509 -req -in "$DIR/$name/tls.csr" -CA "$DIR/ca.crt" -CAkey "$DIR/ca.key" \
     -CAcreateserial -CAserial "$DIR/ca.srl" -days "$DAYS_CERT" -sha256 \
-    -extfile "$ext" -out "$DIR/$name/tls.crt" 2>/dev/null
+    -extfile "$ext" -out "$DIR/$name/tls.crt" 2>/dev/null ||
+    { log "error: openssl no pudo firmar el certificado de $name"; exit 1; }
   rm -f "$ext" "$DIR/$name/tls.csr"
   # Los contenedores corren con usuarios distintos: el certificado es público; la llave,
   # legible por el contenedor que la monta (se ajustará al activar TLS en cada servicio).
