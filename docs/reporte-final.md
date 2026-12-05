@@ -13,8 +13,8 @@ Estado al cierre de la fase F (Prometheus + app móvil), sobre la migración de 
 | WAF bloquea SQLi (`' OR 1=1--`) y XSS (`<script>`) con 403                              | ✅ `make security`                                             |
 | TLS rechaza clientes sin la CA (Postgres, RabbitMQ, gRPC, HTTPS) y sin TLS              | ✅ `make security`                                             |
 | Ningún puerto interno expuesto (solo WAF 80/443 y Keycloak 8180)                        | ✅ `make security`                                             |
-| Unitarias + contrato (16 paquetes), integración (5 servicios), E2E (42 pruebas), k6     | ✅ `make test`, `make load` (100 % de checks)                  |
-| Playwright 3 veces seguidas (intermitencias)                                            | ✅ 3/3 (11/11 cada una)                                        |
+| Unitarias + contrato (16 paquetes), integración (5 servicios), E2E (47 pruebas), k6     | ✅ `make test`, `make load` (100 % de checks)                  |
+| Playwright 3 veces seguidas (intermitencias)                                            | ✅ 3/3 (`make e2e` completo, 47/47 cada una)                   |
 | Prometheus: todos los targets `up` (`make metrics-check`)                               | ✅ 16/16                                                       |
 | `promtool check config/rules` y `amtool check-config` (`make prom-check`)               | ✅ también en CI (job `prometheus`)                            |
 | Alerta disparada y registrada (`make alert-test`: Inventory caído → ServiceDown)        | ✅ firing y resolved en Alertmanager y alert-logger            |
