@@ -2,8 +2,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Redirect, router } from 'expo-router';
 import { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -80,119 +78,118 @@ export default function CheckoutScreen() {
   const { count, totalCents } = summarize(items);
 
   return (
-    <KeyboardAvoidingView
+    // Teclado: en iOS el ScrollView añade el alto del teclado a su inset
+    // (automaticallyAdjustKeyboardInsets); en Android la ventana se redimensiona
+    // (softwareKeyboardLayoutMode: resize en app.json). Un KeyboardAvoidingView encima
+    // duplicaría el desplazamiento en iOS.
+    <ScrollView
       style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 0}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
     >
-      <ScrollView
-        contentContainerStyle={styles.container}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-      >
-        <Card title="Datos de entrega y pago">
-          <Field
-            label="Nombre completo"
-            autoComplete="name"
-            textContentType="name"
-            returnKeyType="next"
-            value={form.fullName}
-            error={errors.fullName}
-            onChangeText={(v) => update('fullName', v)}
-            testID="checkout-fullName"
-            onSubmitEditing={() => refs.line1.current?.focus()}
-          />
-          <Field
-            ref={refs.line1}
-            label="Dirección"
-            autoComplete="street-address"
-            returnKeyType="next"
-            value={form.line1}
-            error={errors.line1}
-            onChangeText={(v) => update('line1', v)}
-            testID="checkout-line1"
-            onSubmitEditing={() => refs.city.current?.focus()}
-          />
-          <Field
-            ref={refs.city}
-            label="Ciudad"
-            autoComplete="postal-address-locality"
-            returnKeyType="next"
-            value={form.city}
-            error={errors.city}
-            onChangeText={(v) => update('city', v)}
-            testID="checkout-city"
-            onSubmitEditing={() => refs.phone.current?.focus()}
-          />
-          <Field
-            ref={refs.phone}
-            label="Teléfono"
-            keyboardType="phone-pad"
-            autoComplete="tel"
-            value={form.phone}
-            error={errors.phone}
-            onChangeText={(v) => update('phone', v)}
-            testID="checkout-phone"
-          />
-          <Text style={styles.label}>Método de pago (simulado)</Text>
-          {PaymentOptions.map((p) => (
-            <Pressable
-              key={p.token}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: form.paymentToken === p.token }}
-              onPress={() => update('paymentToken', p.token)}
-              testID={`checkout-pay-${p.token}`}
-              style={styles.radioRow}
-            >
-              <View style={[styles.radio, form.paymentToken === p.token && styles.radioOn]} />
-              <Text style={styles.text}>{p.label}</Text>
-            </Pressable>
-          ))}
-          <View style={styles.radioRow}>
-            <Switch
-              value={form.acceptTerms}
-              onValueChange={(v) => update('acceptTerms', v)}
-              accessibilityLabel="Acepto las condiciones de compra"
-              testID="checkout-terms"
-              trackColor={{ true: colors.primary }}
-            />
-            <Text style={[styles.text, styles.flex]}>Acepto las condiciones de compra</Text>
-          </View>
-          {errors.acceptTerms ? <Text style={styles.error}>{errors.acceptTerms}</Text> : null}
-        </Card>
-
-        <Card title="Resumen">
-          {items.map((i) => (
-            <View key={i.productId} style={styles.summaryRow}>
-              <Text style={[styles.text, styles.flex]} numberOfLines={1}>
-                {i.quantity} × {i.name}
-              </Text>
-              <Text style={styles.text}>{formatPrice(i.priceCents * i.quantity)}</Text>
-            </View>
-          ))}
-          <View style={styles.summaryRow}>
-            <Text style={styles.text}>Envío</Text>
-            <Text style={styles.text}>Gratis</Text>
-          </View>
-          <View style={styles.summaryRow}>
-            <Text style={styles.total}>Total ({count})</Text>
-            <Text style={styles.total}>{formatPrice(totalCents)}</Text>
-          </View>
-        </Card>
-
-        {placeOrder.isError ? (
-          <Text style={styles.error} accessibilityLiveRegion="polite">
-            {errorMessage(placeOrder.error)}
-          </Text>
-        ) : null}
-        <Button
-          title={`Pagar ${formatPrice(totalCents)}`}
-          loading={placeOrder.isPending}
-          onPress={submit}
-          testID="checkout-submit"
+      <Card title="Datos de entrega y pago">
+        <Field
+          label="Nombre completo"
+          autoComplete="name"
+          textContentType="name"
+          returnKeyType="next"
+          value={form.fullName}
+          error={errors.fullName}
+          onChangeText={(v) => update('fullName', v)}
+          testID="checkout-fullName"
+          onSubmitEditing={() => refs.line1.current?.focus()}
         />
-      </ScrollView>
-    </KeyboardAvoidingView>
+        <Field
+          ref={refs.line1}
+          label="Dirección"
+          autoComplete="street-address"
+          returnKeyType="next"
+          value={form.line1}
+          error={errors.line1}
+          onChangeText={(v) => update('line1', v)}
+          testID="checkout-line1"
+          onSubmitEditing={() => refs.city.current?.focus()}
+        />
+        <Field
+          ref={refs.city}
+          label="Ciudad"
+          autoComplete="postal-address-locality"
+          returnKeyType="next"
+          value={form.city}
+          error={errors.city}
+          onChangeText={(v) => update('city', v)}
+          testID="checkout-city"
+          onSubmitEditing={() => refs.phone.current?.focus()}
+        />
+        <Field
+          ref={refs.phone}
+          label="Teléfono"
+          keyboardType="phone-pad"
+          autoComplete="tel"
+          value={form.phone}
+          error={errors.phone}
+          onChangeText={(v) => update('phone', v)}
+          testID="checkout-phone"
+        />
+        <Text style={styles.label}>Método de pago (simulado)</Text>
+        {PaymentOptions.map((p) => (
+          <Pressable
+            key={p.token}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: form.paymentToken === p.token }}
+            onPress={() => update('paymentToken', p.token)}
+            testID={`checkout-pay-${p.token}`}
+            style={styles.radioRow}
+          >
+            <View style={[styles.radio, form.paymentToken === p.token && styles.radioOn]} />
+            <Text style={styles.text}>{p.label}</Text>
+          </Pressable>
+        ))}
+        <View style={styles.radioRow}>
+          <Switch
+            value={form.acceptTerms}
+            onValueChange={(v) => update('acceptTerms', v)}
+            accessibilityLabel="Acepto las condiciones de compra"
+            testID="checkout-terms"
+            trackColor={{ true: colors.primary }}
+          />
+          <Text style={[styles.text, styles.flex]}>Acepto las condiciones de compra</Text>
+        </View>
+        {errors.acceptTerms ? <Text style={styles.error}>{errors.acceptTerms}</Text> : null}
+      </Card>
+
+      <Card title="Resumen">
+        {items.map((i) => (
+          <View key={i.productId} style={styles.summaryRow}>
+            <Text style={[styles.text, styles.flex]} numberOfLines={1}>
+              {i.quantity} × {i.name}
+            </Text>
+            <Text style={styles.text}>{formatPrice(i.priceCents * i.quantity)}</Text>
+          </View>
+        ))}
+        <View style={styles.summaryRow}>
+          <Text style={styles.text}>Envío</Text>
+          <Text style={styles.text}>Gratis</Text>
+        </View>
+        <View style={styles.summaryRow}>
+          <Text style={styles.total}>Total ({count})</Text>
+          <Text style={styles.total}>{formatPrice(totalCents)}</Text>
+        </View>
+      </Card>
+
+      {placeOrder.isError ? (
+        <Text style={styles.error} accessibilityLiveRegion="polite">
+          {errorMessage(placeOrder.error)}
+        </Text>
+      ) : null}
+      <Button
+        title={`Pagar ${formatPrice(totalCents)}`}
+        loading={placeOrder.isPending}
+        onPress={submit}
+        testID="checkout-submit"
+      />
+    </ScrollView>
   );
 }
 

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
 import { CUSTOMER } from './keycloak.mjs';
-import { ANDROID, CLIENT_ID, ISSUER, OIDC, mobileLogin } from './mobile.mjs';
+import { CLIENT, CLIENT_ID, ISSUER, OIDC, mobileLogin } from './mobile.mjs';
 
 const API = process.env.E2E_API_URL ?? 'https://localhost/api';
 
@@ -28,17 +28,17 @@ describe('App móvil: login PKCE con techstore-mobile y API por el WAF', () => {
 
   it('GET /api/auth/me por el WAF: 200 con token y 401 sin él', async () => {
     const ok = await fetch(`${API}/auth/me`, {
-      headers: { ...ANDROID, Authorization: `Bearer ${tokens.access_token}` },
+      headers: { ...CLIENT, Authorization: `Bearer ${tokens.access_token}` },
     });
     assert.equal(ok.status, 200);
     assert.equal((await ok.json()).email, CUSTOMER.email);
-    const anon = await fetch(`${API}/auth/me`, { headers: ANDROID });
+    const anon = await fetch(`${API}/auth/me`, { headers: CLIENT });
     assert.equal(anon.status, 401);
   });
 
   it('la API del pedido acepta el token móvil (defensa en profundidad en el servicio)', async () => {
     const res = await fetch(`${API}/orders`, {
-      headers: { ...ANDROID, Authorization: `Bearer ${tokens.access_token}` },
+      headers: { ...CLIENT, Authorization: `Bearer ${tokens.access_token}` },
     });
     assert.equal(res.status, 200);
   });

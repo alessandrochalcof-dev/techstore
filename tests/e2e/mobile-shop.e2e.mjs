@@ -3,7 +3,7 @@
 // todo como Android (X-Client-Platform) por WAF → Kong. Al final, las métricas en Prometheus.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { ANDROID, mobileLogin } from './mobile.mjs';
+import { CLIENT, PLATFORM, mobileLogin } from './mobile.mjs';
 import { productInStock } from './stock.mjs';
 
 const API = process.env.E2E_API_URL ?? 'https://localhost/api';
@@ -31,7 +31,7 @@ async function waitFor(fn, what, timeoutMs = 45000) {
 async function openStream(token) {
   const controller = new AbortController();
   const res = await fetch(`${API}/notifications/stream`, {
-    headers: { ...ANDROID, Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
+    headers: { ...CLIENT, Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
     signal: controller.signal,
   });
   assert.equal(res.status, 200);
@@ -78,7 +78,7 @@ const statusEvent = (stream, orderId, status) =>
 async function placeOrder(token, items) {
   const res = await fetch(`${API}/orders`, {
     method: 'POST',
-    headers: { ...ANDROID, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: { ...CLIENT, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ items, paymentToken: 'tok_visa', shippingAddress: address }),
   });
   const body = await res.json();
@@ -103,7 +103,7 @@ describe('App móvil: tienda (catálogo, checkout y pedidos en vivo)', () => {
   after(() => stream?.close());
 
   it('catálogo público paginado con búsqueda y categoría', async () => {
-    const get = (qs) => fetch(`${API}/products?${qs}`, { headers: ANDROID }).then((r) => r.json());
+    const get = (qs) => fetch(`${API}/products?${qs}`, { headers: CLIENT }).then((r) => r.json());
     const p1 = await get('page=1&pageSize=12');
     const p2 = await get('page=2&pageSize=12');
     assert.equal(p1.items.length, 12);
@@ -118,7 +118,7 @@ describe('App móvil: tienda (catálogo, checkout y pedidos en vivo)', () => {
     const order = await placeOrder(token, [{ productId: product.id, quantity: 1 }]);
     await statusEvent(stream, order.id, 'CONFIRMED');
     const res = await fetch(`${API}/orders/${order.id}`, {
-      headers: { ...ANDROID, Authorization: `Bearer ${token}` },
+      headers: { ...CLIENT, Authorization: `Bearer ${token}` },
     });
     assert.equal((await res.json()).status, 'CONFIRMED');
   });
@@ -133,33 +133,35 @@ describe('App móvil: tienda (catálogo, checkout y pedidos en vivo)', () => {
   });
 
   it('el stream exige el Bearer en la cabecera: sin él o con token en la URL → 401', async () => {
-    assert.equal((await fetch(`${API}/notifications/stream`, { headers: ANDROID })).status, 401);
+    assert.equal((await fetch(`${API}/notifications/stream`, { headers: CLIENT })).status, 401);
     const inQuery = await fetch(
       `${API}/notifications/stream?access_token=${encodeURIComponent(token)}`,
-      { headers: ANDROID },
+      { headers: CLIENT },
     );
     assert.equal(inQuery.status, 401);
   });
 
-  it('Prometheus tiene tráfico y pedidos con client_platform="android"', async () => {
+  it(`Prometheus tiene tráfico y pedidos con client_platform="${PLATFORM}"`, async () => {
     const query = async (q) => {
       const r = await fetch(`${PROMETHEUS}/api/v1/query?query=${encodeURIComponent(q)}`);
       return (await r.json()).data.result;
     };
     await waitFor(
       async () =>
-        (await query('sum(techstore_http_requests_total{client_platform="android"}) > 0')).length
+        (await query(`sum(techstore_http_requests_total{client_platform="${PLATFORM}"}) > 0`))
+          .length
           ? true
           : undefined,
-      'techstore_http_requests_total android',
+      `techstore_http_requests_total ${PLATFORM}`,
       60000,
     );
     await waitFor(
       async () =>
-        (await query('sum(techstore_orders_created_total{client_platform="android"}) > 0')).length
+        (await query(`sum(techstore_orders_created_total{client_platform="${PLATFORM}"}) > 0`))
+          .length
           ? true
           : undefined,
-      'techstore_orders_created_total android',
+      `techstore_orders_created_total ${PLATFORM}`,
       60000,
     );
   });

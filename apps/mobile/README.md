@@ -200,14 +200,46 @@ nunca en el repo):
 maestro test --include-tags login -e KC_USER="$KC_USER" -e KC_PASSWORD="$KC_PASSWORD" apps/mobile/.maestro/login.yaml
 ```
 
-## iOS (simulador) — preparado para el paso M4, sin ejecutar
+## iOS (simulador)
 
-Requiere macOS con Xcode y CocoaPods. En el simulador `localhost` es el propio Mac, así que no hay
-`adb reverse`: la API va directa al WAF en `:443`.
+> **Estado:** la configuración de iOS está hecha y probada desde Linux (prebuild de iOS, pruebas de
+> Jest y e2e del stack identificándose como iOS), pero **la app aún no se ha ejecutado en un
+> simulador**: hace falta un Mac con Xcode, que no está disponible. Tampoco hay capturas
+> (`docs/capturas/ios/`) por el mismo motivo. Este es el procedimiento para hacerlo en un Mac.
 
-1. Generar los certificados de desarrollo como en el resto del proyecto (`make certs`) y levantar el
-   stack (`make up`, `make seed`).
-2. Arrancar un simulador y confiar en la CA local (solo el certificado público):
+### Qué cambia respecto de Android
+
+| Tema        | iOS                                                                                                                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Red         | El simulador comparte la red del Mac: sin `adb reverse`. La API por defecto en iOS es `https://localhost/api` (WAF en :443); Keycloak sigue en `https://localhost:8180`, así el `iss` no cambia. |
+| CA local    | Se instala en el llavero del simulador con `xcrun simctl` (solo `ca.crt`, nunca `ca.key`).                                                                                                       |
+| ATS         | Activo (`NSAllowsArbitraryLoads: false`). Solo `NSAllowsLocalNetworking` para Metro (HTTP a localhost en desarrollo). Las llamadas HTTPS validan la CA local como cualquier otra.                |
+| Login       | `ASWebAuthenticationSession`: iOS pregunta «"TechStore" quiere usar "localhost" para iniciar sesión» → **Continuar**. El redirect `techstore://auth/callback` ya está en `CFBundleURLTypes`.     |
+| Permisos    | Ninguno en tiempo de ejecución; `expo-secure-store` sin Face ID (`faceIDPermission: false`).                                                                                                     |
+| Teclado     | En el checkout el `ScrollView` usa `automaticallyAdjustKeyboardInsets` (iOS); Android redimensiona la ventana. Sin `KeyboardAvoidingView`, que duplicaba el desplazamiento en iOS.               |
+| Área segura | Las cabeceras del Stack y la barra de pestañas respetan notch e indicador de inicio.                                                                                                             |
+| Métricas    | Las peticiones salen con `X-Client-Platform: ios` → `client_platform="ios"` en Prometheus y Grafana.                                                                                             |
+
+### Pasos (macOS)
+
+1. Requisitos: Xcode (con un runtime de iOS), CocoaPods (`brew install cocoapods`), Node 22, pnpm
+   y Docker Desktop. Comprobar:
+
+```bash
+xcodebuild -version && pod --version && node -v && pnpm -v && docker version --format '{{.Server.Version}}'
+```
+
+2. Certificados y stack:
+
+```bash
+make certs && make up && make seed
+```
+
+```bash
+curl --cacert infra/certs/ca.crt -sS -o /dev/null -w '%{http_code}\n' https://localhost/
+```
+
+3. Arrancar un simulador e instalar la CA local (solo el certificado público, nunca la llave):
 
 ```bash
 xcrun simctl boot "iPhone 16"
@@ -217,13 +249,19 @@ xcrun simctl boot "iPhone 16"
 xcrun simctl keychain booted add-root-cert infra/certs/ca.crt
 ```
 
-3. Variables en `apps/mobile/.env`: `EXPO_PUBLIC_API_URL=https://localhost/api` (Keycloak sigue en
-   `https://localhost:8180/realms/techstore`).
-4. Compilar e instalar el dev client:
+4. Compilar e instalar el dev client (la primera vez tarda: `pod install` + Xcode):
 
 ```bash
-cd apps/mobile && npx expo run:ios
+pnpm --dir apps/mobile install && cd apps/mobile && npx expo run:ios
 ```
 
-5. Comprobar login (redirect `techstore://auth/callback`), perfil 200/401 y una compra. Los flows de
-   Maestro también corren en el simulador (`maestro test apps/mobile/.maestro`).
+5. Comprobar: **Perfil → Iniciar sesión** (Keycloak) → catálogo → carrito → checkout → el pedido
+   pasa a **Confirmado** en vivo. Los flows de Maestro también corren en el simulador:
+   `maestro test apps/mobile/.maestro`.
+6. Prometheus (`http://localhost:9090`, solo red local del Mac):
+   `sum by (client_platform) (techstore_http_requests_total)` debe incluir `ios`.
+7. Capturas: `xcrun simctl io booted screenshot docs/capturas/ios/<pantalla>.png`.
+
+Sin Mac, `make mobile-e2e-ios` reproduce contra el stack lo que hace la app en iOS (login PKCE de
+`techstore-mobile`, compra confirmada y cancelada en vivo por SSE, y `client_platform="ios"` en
+Prometheus).

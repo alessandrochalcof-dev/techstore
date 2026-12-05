@@ -11,8 +11,18 @@ export const ISSUER = `${KEYCLOAK}/realms/${REALM}`;
 export const OIDC = `${ISSUER}/protocol/openid-connect`;
 export const CLIENT_ID = 'techstore-mobile';
 export const REDIRECT = 'techstore://auth/callback';
-/** Lo que envía la app en Android (okhttp + X-Client-Platform). */
-export const ANDROID = { 'X-Client-Platform': 'android', 'User-Agent': 'okhttp/4.12.0' };
+/** Cabeceras que envía la app según la plataforma (X-Client-Platform + User-Agent nativo). */
+const CLIENTS = {
+  android: { 'X-Client-Platform': 'android', 'User-Agent': 'okhttp/4.12.0' },
+  ios: {
+    'X-Client-Platform': 'ios',
+    'User-Agent': 'TechStore/1 CFNetwork/3826.500.131 Darwin/24.5.0',
+  },
+};
+/** Plataforma simulada: MOBILE_PLATFORM=android (por defecto) o ios. */
+export const PLATFORM = process.env.MOBILE_PLATFORM ?? 'android';
+if (!CLIENTS[PLATFORM]) throw new Error(`MOBILE_PLATFORM inválido: ${PLATFORM}`);
+export const CLIENT = CLIENTS[PLATFORM];
 
 /** Login PKCE en el formulario de Keycloak; devuelve la respuesta del token endpoint. */
 export async function mobileLogin({ email, password } = CUSTOMER) {

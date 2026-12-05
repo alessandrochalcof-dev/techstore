@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios
 
 .env:
 	cp .env.example .env
@@ -80,6 +80,10 @@ mobile-android-reverse:
 # CONFIRMED y CANCELLED en vivo por SSE y métricas client_platform="android" en Prometheus.
 mobile-e2e:
 	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt node --test --test-concurrency=1 --test-timeout=180000 tests/e2e/mobile-auth.e2e.mjs tests/e2e/mobile-shop.e2e.mjs
+
+# Lo mismo identificándose como la app de iOS (X-Client-Platform: ios).
+mobile-e2e-ios:
+	MOBILE_PLATFORM=ios $(MAKE) mobile-e2e
 
 logs:
 	$(COMPOSE) logs -f --tail=100
