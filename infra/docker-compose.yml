@@ -110,6 +110,10 @@ services:
       CUSTOMER_EMAIL: ${CUSTOMER_EMAIL:?}
       CUSTOMER_PASSWORD: ${CUSTOMER_PASSWORD:?}
       KEYCLOAK_TESTS_CLIENT_SECRET: ${KEYCLOAK_TESTS_CLIENT_SECRET:?}
+      # Login con Google (identity brokering). Vacías = botón de Google desactivado.
+      GOOGLE_LOGIN_ENABLED: ${GOOGLE_LOGIN_ENABLED:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     volumes:
       - ./keycloak/realm-techstore.json:/opt/keycloak/data/import/realm-techstore.json:ro
       - *ca-volume

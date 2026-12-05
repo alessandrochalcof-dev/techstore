@@ -1,0 +1,6 @@
+# Los scripts y configuraciones se ejecutan en contenedores Linux: siempre con fin de línea LF,
+# aunque el repositorio se clone en Windows (core.autocrlf=true convertiría a CRLF).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

@@ -33,11 +33,14 @@ if ca_ok; then
   log "CA existente: $DIR/ca.crt"
 else
   log "creando CA local"
+  # Si Docker arrancó antes que este script, creó carpetas vacías en lugar de estos archivos.
+  rm -rf "$DIR/ca.key" "$DIR/ca.crt" "$DIR/ca.srl"
   openssl req -x509 -new -nodes -newkey rsa:4096 -sha256 -days "$DAYS_CA" \
     -keyout "$DIR/ca.key" -out "$DIR/ca.crt" \
     -subj "/O=TechStore Dev/CN=TechStore Dev CA" \
     -addext "basicConstraints=critical,CA:TRUE" \
-    -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+    -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null ||
+    { log "error: openssl no pudo crear la CA"; exit 1; }
   # Una CA nueva invalida todos los certificados anteriores.
   for name in "${COMPONENTS[@]}"; do rm -rf "${DIR:?}/$name"; done
 fi
