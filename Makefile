@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check
 
 .env:
 	cp .env.example .env
@@ -32,6 +32,7 @@ test:
 	pnpm --filter @techstore/order test:integration
 	pnpm --filter @techstore/payment test:integration
 	pnpm --filter @techstore/notification test:integration
+	$(MAKE) mobile-check
 	$(MAKE) e2e
 
 # Saga completa contra el stack levantado vía Kong (requiere `make up` y `make seed`).
@@ -62,6 +63,16 @@ metrics-e2e:
 # Detiene Inventory y espera ServiceDown en Alertmanager y en alert-logger (unos 2 minutos).
 alert-test:
 	COMPOSE="$(COMPOSE)" NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt node tests/alerts/service-down.mjs
+
+# App móvil: instalación propia (apps/mobile/pnpm-workspace.yaml, node-linker=hoisted).
+mobile-install:
+	pnpm --dir apps/mobile install --frozen-lockfile
+
+# Typecheck, pruebas unitarias y lint de la app móvil.
+mobile-check: mobile-install
+	pnpm --dir apps/mobile typecheck
+	pnpm --dir apps/mobile test
+	pnpm exec eslint apps/mobile/src apps/mobile/plugins apps/mobile/test
 
 # App móvil: puertos del celular Android (USB) → host. Repetir tras reconectar el cable.
 mobile-android-reverse:

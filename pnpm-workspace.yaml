@@ -1,5 +1,7 @@
 packages:
   - 'apps/*'
+  # La app móvil tiene su propia instalación (apps/mobile/pnpm-workspace.yaml): ver docs/decisiones.md.
+  - '!apps/mobile'
   - 'services/*'
   - 'packages/*'
   - 'tests/*'

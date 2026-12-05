@@ -11,7 +11,8 @@ navegador del sistema; el botón de Google de Keycloak funciona igual que en la 
 
 ## Requisitos (Android físico por USB)
 
-No hace falta Android Studio ni emulador.
+No hace falta Android Studio ni emulador. En Windows, clona el repo en una ruta corta (p. ej.
+`C:\techstore`) y activa las rutas largas (`LongPathsEnabled`): el build nativo genera rutas profundas.
 
 1. **Node 20+ y pnpm** (los del monorepo) y el stack levantado (`make up && make seed`).
 2. **JDK 17** (por ejemplo Temurin 17). `java -version` debe mostrar 17.
@@ -54,8 +55,12 @@ estado raro, borra los datos de navegación de `localhost` y vuelve a probar.
 
 ## Ejecutar en el celular
 
+La app tiene su propia instalación de dependencias, separada de la web (`apps/mobile/pnpm-workspace.yaml`
+y `.npmrc` con `node-linker=hoisted`; motivos en `docs/decisiones.md`, fila 109). Sin `make`:
+`pnpm --dir apps/mobile install`.
+
 ```bash
-pnpm install
+make mobile-install
 ```
 
 ```bash
@@ -78,7 +83,7 @@ cd apps/mobile && npx expo run:android --device
 (Windows Git Bash): `bash apps/mobile/scripts/android-reverse.sh`.
 
 El primer `expo run:android` compila el APK de debug (varios minutos) y lo instala. Después basta
-`pnpm --filter @techstore/mobile start` para recargar el JavaScript.
+`pnpm --dir apps/mobile start` para recargar el JavaScript.
 
 ### Conexiones HTTPS de la propia app
 
@@ -109,7 +114,7 @@ token" debe mostrar **401**.
 Pruebas automáticas:
 
 ```bash
-pnpm --filter @techstore/mobile test
+make mobile-check
 ```
 
 ```bash

@@ -8,7 +8,6 @@
     "android": "expo run:android --device",
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src plugins test",
     "test": "jest"
   },
   "dependencies": {
@@ -47,5 +46,6 @@
         "react-native-gesture-handler"
       ]
     }
-  }
+  },
+  "packageManager": "pnpm@10.28.0"
 }
