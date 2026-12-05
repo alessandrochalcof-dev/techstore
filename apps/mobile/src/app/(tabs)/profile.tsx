@@ -1,8 +1,8 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { Redirect } from 'expo-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ApiError, api } from '../api';
-import { logout, useSession } from '../auth/session';
+import { ApiError, api } from '../../api';
+import { logout, useSession } from '../../auth/session';
+import { SignInPrompt } from '../../ui/components';
 
 interface UserInfo {
   sub: string;
@@ -19,6 +19,7 @@ const statusOf = (err: unknown) => (err instanceof ApiError ? err.status : null)
  */
 export default function ProfileScreen() {
   const { status, user } = useSession();
+  const queryClient = useQueryClient();
   const me = useQuery({
     queryKey: ['auth', 'me', user?.sub],
     queryFn: () => api.request<UserInfo>('/auth/me'),
@@ -28,7 +29,14 @@ export default function ProfileScreen() {
     mutationFn: () => api.request<unknown>('/auth/me', { auth: false }),
   });
 
-  if (status === 'signedOut') return <Redirect href="/" />;
+  if (status !== 'signedIn') {
+    return (
+      <SignInPrompt
+        title="Bienvenido a TechStore"
+        text="Inicia sesión con tu cuenta de TechStore o con Google en la página segura de Keycloak."
+      />
+    );
+  }
   if (!user) return null;
 
   return (
@@ -82,7 +90,11 @@ export default function ProfileScreen() {
       <Pressable
         accessibilityRole="button"
         style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-        onPress={() => void logout()}
+        onPress={() => {
+          // Los pedidos en caché son del usuario que sale.
+          queryClient.removeQueries({ queryKey: ['orders'] });
+          void logout();
+        }}
       >
         <Text style={styles.buttonText}>Cerrar sesión</Text>
       </Pressable>

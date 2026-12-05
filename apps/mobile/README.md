@@ -9,6 +9,27 @@ navegador del sistema; el botón de Google de Keycloak funciona igual que en la 
 - "Cerrar sesión" revoca el refresh token y cierra la sesión SSO en Keycloak (`end_session`).
 - Cada petición lleva `Authorization: Bearer …` y `X-Client-Platform: android|ios`.
 
+## Pantallas
+
+- **Catálogo** (público): búsqueda por nombre, marca o SKU, filtro por categoría y scroll infinito
+  (páginas de 12); detalle con cantidad y "Agregar al carrito".
+- **Carrito**: persistente en AsyncStorage (no guarda secretos), cantidades de 1 a 20, total.
+- **Checkout**: mismos campos y reglas que la web; pago simulado (`tok_visa`, `tok_chargeDeclined`,
+  `tok_insufficientFunds`); el teclado no tapa los campos (`softwareKeyboardLayoutMode: resize`).
+- **Mis pedidos** y **detalle**: el estado cambia en vivo (SSE de Notification con
+  `Authorization: Bearer`, nunca en la URL). Al ir a segundo plano se cierra el stream; al volver
+  reconecta y vuelve a pedir los pedidos. Indicador "En vivo / Conectando… / Sin conexión en vivo".
+- **Mi perfil**: usuario, roles y la comprobación 200/401 de la API.
+- Todas las pantallas: carga, error con "Reintentar", vacío y pull-to-refresh. Sin red aparece un
+  aviso y las consultas se pausan hasta que vuelve (NetInfo). Con el token caducado, la petición
+  renueva en silencio y se reintenta; si la sesión ya no es válida, pide iniciar sesión.
+
+Para probar "stock insuficiente": el PlayStation 5 Slim (`GAM-SNY-PS5-SLIM`) se siembra con 1
+unidad; compra 2 y el pedido pasa a **Cancelado** con el motivo.
+
+Tras agregar módulos nativos (AsyncStorage, NetInfo, expo-image) hay que recompilar la app una vez
+(`npx expo run:android --device`); los cambios solo de JavaScript se ven con Metro.
+
 ## Requisitos (Android físico por USB)
 
 No hace falta Android Studio ni emulador. En Windows, clona el repo en una ruta corta (p. ej.

@@ -78,9 +78,10 @@ mobile-check: mobile-install
 mobile-android-reverse:
 	@if [ -f .env ]; then set -a && . ./.env && set +a; fi; bash apps/mobile/scripts/android-reverse.sh
 
-# Flujo del cliente techstore-mobile (PKCE → token → /api/auth/me por el WAF: 200 con token, 401 sin él).
+# App móvil contra el stack: login PKCE (techstore-mobile), /api/auth/me 200/401, catálogo, compra
+# CONFIRMED y CANCELLED en vivo por SSE y métricas client_platform="android" en Prometheus.
 mobile-e2e:
-	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt node --test tests/e2e/mobile-auth.e2e.mjs
+	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt node --test --test-concurrency=1 --test-timeout=180000 tests/e2e/mobile-auth.e2e.mjs tests/e2e/mobile-shop.e2e.mjs
 
 logs:
 	$(COMPOSE) logs -f --tail=100

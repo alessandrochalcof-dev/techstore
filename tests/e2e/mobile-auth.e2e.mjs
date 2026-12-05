@@ -1,69 +1,18 @@
 // E2E del cliente móvil `techstore-mobile`: reproduce lo que hace la app (Authorization Code +
 // PKCE con redirect techstore://auth/callback) y llama a la API por el WAF como Android.
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
-import { after, before, describe, it } from 'node:test';
-import { launchBrowser } from './browser.mjs';
+import { before, describe, it } from 'node:test';
 import { CUSTOMER } from './keycloak.mjs';
+import { ANDROID, CLIENT_ID, ISSUER, OIDC, mobileLogin } from './mobile.mjs';
 
-const KEYCLOAK = process.env.KEYCLOAK_PUBLIC_URL ?? 'https://localhost:8180';
-const REALM = process.env.KEYCLOAK_REALM ?? 'techstore';
 const API = process.env.E2E_API_URL ?? 'https://localhost/api';
-const OIDC = `${KEYCLOAK}/realms/${REALM}/protocol/openid-connect`;
-const CLIENT_ID = 'techstore-mobile';
-const REDIRECT = 'techstore://auth/callback';
-const ANDROID = { 'X-Client-Platform': 'android', 'User-Agent': 'okhttp/4.12.0' };
 
 describe('App móvil: login PKCE con techstore-mobile y API por el WAF', () => {
-  let browser;
   let tokens;
 
   before(async () => {
-    browser = await launchBrowser();
-    const verifier = randomBytes(32).toString('base64url');
-    const challenge = createHash('sha256').update(verifier).digest('base64url');
-    const state = randomBytes(8).toString('hex');
-    const page = await browser.newPage();
-    // Keycloak redirige al esquema propio de la app: se captura esa navegación.
-    const callback = new Promise((resolve) => {
-      page.on('request', (r) => r.url().startsWith(REDIRECT) && resolve(new URL(r.url())));
-      page.on('framenavigated', (f) => f.url().startsWith(REDIRECT) && resolve(new URL(f.url())));
-    });
-    const auth = new URL(`${OIDC}/auth`);
-    auth.search = new URLSearchParams({
-      client_id: CLIENT_ID,
-      redirect_uri: REDIRECT,
-      response_type: 'code',
-      scope: 'openid profile email',
-      state,
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
-    }).toString();
-    await page.goto(auth.toString());
-    await page.locator('#username').fill(CUSTOMER.email);
-    await page.locator('#password').fill(CUSTOMER.password);
-    await page
-      .locator('#kc-login')
-      .click()
-      .catch(() => undefined);
-    const url = await callback;
-    assert.equal(url.searchParams.get('state'), state);
-    const res = await fetch(`${OIDC}/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: CLIENT_ID,
-        code: url.searchParams.get('code'),
-        redirect_uri: REDIRECT,
-        code_verifier: verifier,
-      }),
-    });
-    tokens = await res.json();
-    assert.equal(res.status, 200, JSON.stringify(tokens));
+    tokens = await mobileLogin();
   });
-
-  after(() => browser?.close());
 
   it('emite tokens RS256 con refresh token y rol customer', () => {
     const [header, payload] = tokens.access_token
@@ -72,7 +21,7 @@ describe('App móvil: login PKCE con techstore-mobile y API por el WAF', () => {
       .map((p) => JSON.parse(Buffer.from(p, 'base64url').toString('utf8')));
     assert.equal(header.alg, 'RS256');
     assert.equal(payload.azp, CLIENT_ID);
-    assert.equal(payload.iss, `${KEYCLOAK}/realms/${REALM}`);
+    assert.equal(payload.iss, ISSUER);
     assert.ok(payload.realm_access.roles.includes('customer'));
     assert.ok(tokens.refresh_token && tokens.id_token);
   });
