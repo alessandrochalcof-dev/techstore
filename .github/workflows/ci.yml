@@ -117,11 +117,22 @@ jobs:
       - uses: docker/bake-action@v6
         with:
           source: .
+          # bake no etiqueta las imágenes como Compose (<proyecto>-<servicio>); se etiquetan a
+          # mano para que `up --no-build` las encuentre.
           workdir: infra
           files: docker-compose.yml
           load: true
           set: |
             *.cache-from=type=gha
+            catalog.tags=techstore-catalog:latest
+            inventory.tags=techstore-inventory:latest
+            order.tags=techstore-order:latest
+            payment.tags=techstore-payment:latest
+            notification.tags=techstore-notification:latest
+            shell.tags=techstore-shell:latest
+            mfe-catalog.tags=techstore-mfe-catalog:latest
+            mfe-cart.tags=techstore-mfe-cart:latest
+            mfe-orders.tags=techstore-mfe-orders:latest
       - name: Levantar el stack
         run: docker compose --env-file .env -f infra/docker-compose.yml up -d --wait --no-build
       - run: make seed
