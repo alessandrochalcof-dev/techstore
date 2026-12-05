@@ -445,3 +445,10 @@ docs/       decisiones y documentación
 `parseEvent(routingKey, data)` para validar mensajes entrantes. Se exportan también como JSON
 Schema (`schemas/`) con ejemplos válidos e inválidos (`fixtures/`) para la prueba de contrato. `proto/inventory.proto`
 define `CheckStock`, `ReserveStock` y `ReleaseStock`.
+
+## App móvil (Android físico por USB)
+
+`apps/mobile` (Expo + React Native) usa la misma API por el WAF y el login de Keycloak (cliente
+`techstore-mobile`, PKCE). Requisitos, instalación de la CA en el celular, HSTS y comandos en
+[apps/mobile/README.md](apps/mobile/README.md). Resumen: `make mobile-android-reverse` (repetir al
+reconectar el cable) y `cd apps/mobile && npx expo run:android --device`.

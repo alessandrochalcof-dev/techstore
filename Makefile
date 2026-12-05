@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e
 
 .env:
 	cp .env.example .env
@@ -62,6 +62,14 @@ metrics-e2e:
 # Detiene Inventory y espera ServiceDown en Alertmanager y en alert-logger (unos 2 minutos).
 alert-test:
 	COMPOSE="$(COMPOSE)" NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt node tests/alerts/service-down.mjs
+
+# App móvil: puertos del celular Android (USB) → host. Repetir tras reconectar el cable.
+mobile-android-reverse:
+	@if [ -f .env ]; then set -a && . ./.env && set +a; fi; bash apps/mobile/scripts/android-reverse.sh
+
+# Flujo del cliente techstore-mobile (PKCE → token → /api/auth/me por el WAF: 200 con token, 401 sin él).
+mobile-e2e:
+	set -a && . ./.env && set +a && NODE_EXTRA_CA_CERTS=$(CURDIR)/infra/certs/ca.crt node --test tests/e2e/mobile-auth.e2e.mjs
 
 logs:
 	$(COMPOSE) logs -f --tail=100
