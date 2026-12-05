@@ -451,4 +451,4 @@ define `CheckStock`, `ReserveStock` y `ReleaseStock`.
 `apps/mobile` (Expo + React Native) usa la misma API por el WAF y el login de Keycloak (cliente
 `techstore-mobile`, PKCE). Requisitos, instalación de la CA en el celular, HSTS y comandos en
 [apps/mobile/README.md](apps/mobile/README.md). Resumen: `make mobile-android-reverse` (repetir al
-reconectar el cable) y `cd apps/mobile && npx expo run:android --device`.
+reconectar el cable) y `cd apps/mobile && REACT_NATIVE_PACKAGER_HOSTNAME=localhost npx expo run:android --device`.

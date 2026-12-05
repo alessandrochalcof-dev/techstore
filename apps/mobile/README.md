@@ -68,7 +68,7 @@ make mobile-android-reverse
 ```
 
 ```bash
-cd apps/mobile && npx expo run:android --device
+cd apps/mobile && REACT_NATIVE_PACKAGER_HOSTNAME=localhost npx expo run:android --device
 ```
 
 `make mobile-android-reverse` redirige los puertos del celular al PC por el cable:
@@ -83,7 +83,8 @@ cd apps/mobile && npx expo run:android --device
 (Windows Git Bash): `bash apps/mobile/scripts/android-reverse.sh`.
 
 El primer `expo run:android` compila el APK de debug (varios minutos) y lo instala. Después basta
-`pnpm --dir apps/mobile start` para recargar el JavaScript.
+`pnpm --dir apps/mobile start` (Metro con `--localhost`: la app solo permite HTTP sin cifrar hacia
+`localhost`, que llega al PC por `adb reverse`; con la IP de la red WiFi Android lo bloquea).
 
 ### Conexiones HTTPS de la propia app
 
