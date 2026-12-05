@@ -113,10 +113,12 @@ jobs:
       - run: cp .env.example .env
       # CA y certificados de desarrollo antes de construir y levantar (no se versionan).
       - run: make certs
+      - run: cp .env infra/.env
       - uses: docker/bake-action@v6
         with:
           source: .
-          files: infra/docker-compose.yml
+          workdir: infra
+          files: docker-compose.yml
           load: true
           set: |
             *.cache-from=type=gha
