@@ -5,7 +5,7 @@ tags:
   - compra
 env:
   SKU: GAM-SNY-PS5-SLIM
-  QUERY: PS5 Slim
+  QUERY: PlayStation 5 Slim
   PAY: tok_visa
 ---
 - runFlow: subflows/open-app.yaml

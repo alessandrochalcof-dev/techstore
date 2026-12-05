@@ -165,7 +165,7 @@ Flows en `.maestro/`:
 | Flow                     | Recorrido                                                                      |
 | ------------------------ | ------------------------------------------------------------------------------ |
 | `compra-confirmada.yaml` | catálogo → busca "MX Master" → carrito → checkout → pedido **CONFIRMED** (SSE) |
-| `compra-sin-stock.yaml`  | PS5 Slim (1 unidad en el seed) ×2 → pedido **CANCELLED**                       |
+| `compra-sin-stock.yaml`  | "PlayStation 5 Slim" (1 unidad en el seed) ×2 → pedido **CANCELLED**           |
 | `login.yaml`             | opcional (tag `login`, excluido por defecto), ver abajo                        |
 
 Los flows de compra **parten de una sesión ya iniciada**: el login se hace en el navegador del
