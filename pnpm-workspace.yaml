@@ -1,5 +1,7 @@
 packages:
   - 'apps/*'
+  # La app móvil tiene su propia instalación (apps/mobile/pnpm-workspace.yaml): ver docs/decisiones.md.
+  - '!apps/mobile'
   - 'services/*'
   - 'packages/*'
   - 'tests/*'
@@ -7,3 +9,7 @@ packages:
 onlyBuiltDependencies:
   - argon2
   - '@nestjs/core'
+
+# Una sola versión de TypeScript en todo el monorepo (la app móvil no debe arrastrar la 6.x a la web).
+overrides:
+  typescript: ~5.9.3

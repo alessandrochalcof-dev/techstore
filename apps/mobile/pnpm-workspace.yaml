@@ -1,0 +1,6 @@
+# Instalación propia de la app móvil, separada del monorepo web (ver docs/decisiones.md):
+# - React 19 / React Native aquí y React 18 en la web, sin mezclarse.
+# - node-linker=hoisted (.npmrc): carpetas reales en node_modules. Con los enlaces de pnpm, el
+#   build C++ de Android en Windows se queda en bucle ("build.ninja still dirty after 100 tries").
+packages:
+  - '.'

@@ -29,3 +29,9 @@ React → [TLS] → WAF → [TLS] → Kong (valida JWT RS256) → [TLS] → Nest
 - Sin TODOs ni código de relleno. Lo simulado (pagos, correo) se documenta en el README.
 - Secretos solo por variables de entorno (.env.example). Logs JSON con correlation-id. Cada servicio tiene /health.
 - Decisiones no definidas: elige la opción estándar y anótala en docs/decisiones.md.
+
+## Observabilidad (Prometheus)
+Prometheus scrapea por la red interna y con TLS (ca_file) todos los componentes: servicios NestJS y Go, Kong, Keycloak, RabbitMQ, PostgreSQL, Redis, WAF y contenedores. /metrics NUNCA es accesible desde afuera. Alertmanager con reglas de alerta. Grafana con dashboards provisionados. Las peticiones HTTP se etiquetan con `client_platform` (web | android | ios | unknown) a partir de la cabecera `X-Client-Platform`.
+
+## App móvil
+apps/mobile: React Native + Expo + TypeScript (Expo Router, TanStack Query, Zustand, expo-secure-store, expo-auth-session, expo-dev-client, react-native-sse). Es un cliente más de la misma API (WAF → Kong → servicios). Login por Keycloak (cliente público `techstore-mobile`, Authorization Code + PKCE, redirect `techstore://auth/callback`). Debe correr en un celular Android físico (USB con `adb reverse`) y en el simulador de iOS.

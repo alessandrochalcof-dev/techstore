@@ -100,7 +100,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		queue, key string
 		handle     events.Handler
 	}{
-		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log).Handle},
+		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log, metrics.StockReservations).Handle},
 		{events.PaymentApprovedQueue, events.PaymentApproved, payments.Approved},
 		{events.PaymentFailedQueue, events.PaymentFailed, payments.Failed},
 	}
@@ -146,11 +146,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}()
 
-	// HTTP /health y /metrics
+	// HTTPS /health y /metrics (mismo certificado que gRPC: solo red interna, lo usa Prometheus)
 	hsrv := &http.Server{Addr: ":" + cfg.HTTPPort, ReadHeaderTimeout: 5 * time.Second,
 		Handler: httpHandler(db, bus, metrics)}
 	go func() {
-		if err := hsrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := hsrv.ListenAndServeTLS(cfg.GRPCTLSCert, cfg.GRPCTLSKey); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("HTTP detenido", "error", err)
 		}
 	}()
@@ -215,8 +215,9 @@ func healthcheck() int {
 	if port == "" {
 		port = "8081"
 	}
+	// HTTPS a localhost (SAN del certificado), validado con la CA de SSL_CERT_FILE.
 	client := http.Client{Timeout: 3 * time.Second}
-	res, err := client.Get("http://127.0.0.1:" + port + "/health")
+	res, err := client.Get("https://localhost:" + port + "/health")
 	if err != nil || res.StatusCode != http.StatusOK {
 		return 1
 	}

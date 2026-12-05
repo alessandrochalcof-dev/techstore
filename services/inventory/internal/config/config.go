@@ -14,7 +14,7 @@ import (
 type Config struct {
 	GRPCPort string
 	HTTPPort string
-	// Certificado y llave TLS del servidor gRPC (obligatorios: gRPC nunca va en claro).
+	// Certificado y llave TLS de gRPC y de HTTP /health y /metrics (obligatorios: nada va en claro).
 	GRPCTLSCert string
 	GRPCTLSKey  string
 	DatabaseURL string

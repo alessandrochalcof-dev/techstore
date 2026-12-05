@@ -30,6 +30,7 @@ import (
 	"github.com/techstore/inventory/internal/database"
 	"github.com/techstore/inventory/internal/events"
 	"github.com/techstore/inventory/internal/grpcserver"
+	"github.com/techstore/inventory/internal/observability"
 	"github.com/techstore/inventory/internal/stock"
 )
 
@@ -150,7 +151,7 @@ func TestInventoryIntegration(t *testing.T) {
 		queue, key string
 		h          events.Handler
 	}{
-		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log).Handle},
+		{events.OrderCreatedQueue, events.OrderCreated, events.NewOrderCreatedHandler(db, bus, log, observability.NewMetrics("inventory").StockReservations).Handle},
 		{events.PaymentApprovedQueue, events.PaymentApproved, payments.Approved},
 		{events.PaymentFailedQueue, events.PaymentFailed, payments.Failed},
 	} {

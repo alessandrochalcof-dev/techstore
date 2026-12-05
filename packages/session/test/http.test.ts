@@ -36,6 +36,10 @@ describe('createApiClient', () => {
     await expect(client.request('/orders')).resolves.toEqual({ ok: true });
     expect(fetchFn.mock.calls[0][0]).toBe('http://kong/api/orders');
     expect(authOf(fetchFn.mock.calls[0][1]!)).toBe('Bearer old');
+    // La web se identifica para la etiqueta client_platform de las métricas.
+    expect((fetchFn.mock.calls[0][1]!.headers as Record<string, string>)['X-Client-Platform']).toBe(
+      'web',
+    );
   });
 
   it('ante 401 renueva en silencio una sola vez aunque fallen varias peticiones', async () => {

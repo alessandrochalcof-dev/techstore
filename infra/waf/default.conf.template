@@ -32,6 +32,10 @@ grpc_ssl_protocols TLSv1.2 TLSv1.3;
 # remote está caído su nombre no resuelve: se responde 502 rápido (el Shell muestra el fallback).
 resolver_timeout 3s;
 
+# Métricas por código de estado: cada respuesta del 443 envía solo "$status" por syslog (UDP,
+# red interna) a waf-log-exporter, que expone techstore_waf_responses_total{status}.
+log_format techstore_status '$status';
+
 server {
     listen ${PORT} default_server;
     server_name _;
@@ -52,6 +56,11 @@ server {
     ssl_session_cache shared:WAF:10m;
     ssl_session_timeout 1d;
     ssl_session_tickets off;
+
+    # Log de acceso en stdout (formato combined: el "main" de la imagen se define después de
+    # este fichero) y el de métricas.
+    access_log /var/log/nginx/access.log combined;
+    access_log syslog:server=waf-log-exporter:5514,tag=waf,nohostname techstore_status;
 
     # Cabeceras de seguridad para todas las respuestas (incluidas las de Kong y los errores).
     # CSP compatible con Module Federation: los remotes y sus chunks son del mismo origen
@@ -79,6 +88,12 @@ server {
         access_log off;
         default_type application/json;
         return 200 '{"status":"ok"}';
+    }
+
+    # /metrics nunca se publica: cualquier ruta que sea o termine en /metrics responde 404.
+    # Prometheus scrapea cada componente por la red interna de Docker, sin pasar por aquí.
+    location ~* /metrics(/|$) {
+        return 404;
     }
 
     # API (REST) → Kong por HTTPS.
@@ -132,5 +147,22 @@ server {
         set $up https://shell:8443;
         proxy_ssl_name shell;
         proxy_pass $up;
+    }
+}
+
+# stub_status para nginx-prometheus-exporter: puerto interno (no publicado) y solo HTTPS.
+server {
+    listen 8444 ssl;
+    server_name _;
+    ssl_certificate /etc/techstore/tls/server.crt;
+    ssl_certificate_key /etc/techstore/tls/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+
+    location = /stub_status {
+        stub_status;
+    }
+    location / {
+        return 404;
     }
 }

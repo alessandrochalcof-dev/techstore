@@ -106,9 +106,9 @@ describe('Observabilidad tras una compra', () => {
       'llamadas gRPC de inventory':
         'techstore_grpc_request_duration_seconds_count{service="inventory"}',
       'publicados order.created':
-        'techstore_messages_published_total{routing_key="order.created",result="ok"}',
+        'techstore_events_published_total{routing_key="order.created",result="ok"}',
       'consumidos por payment':
-        'techstore_messages_consumed_total{queue="payment.stock-reserved",result="ok"}',
+        'techstore_events_consumed_total{queue="payment.stock-reserved",result="ok"}',
       'peticiones en Kong': 'kong_http_requests_total{service="order-service"}',
       'latencia en Kong': 'kong_request_latency_ms_bucket{service="order-service"}',
       'tamaño de las DLQ': 'rabbitmq_detailed_queue_messages{queue="payment.stock-reserved.dlq"}',

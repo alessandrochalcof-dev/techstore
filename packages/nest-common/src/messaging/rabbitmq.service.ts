@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import amqp, { AmqpConnectionManager, ChannelWrapper } from 'amqp-connection-manager';
 import { SpanKind, SpanStatusCode, context, type Context } from '@opentelemetry/api';
 import type { Channel, ConsumeMessage } from 'amqplib';
-import { messagesConsumed, messagesPublished } from '../observability/metrics';
+import { eventsConsumed, eventsPublished } from '../observability/metrics';
 import {
   captureTraceContext,
   contextFromCarrier,
@@ -93,9 +93,9 @@ export class RabbitMqService implements OnModuleDestroy {
               },
             },
           );
-          messagesPublished.inc({ routing_key: envelope.type, result: 'ok' });
+          eventsPublished.inc({ routing_key: envelope.type, result: 'ok' });
         } catch (err) {
-          messagesPublished.inc({ routing_key: envelope.type, result: 'error' });
+          eventsPublished.inc({ routing_key: envelope.type, result: 'error' });
           span.recordException(err as Error);
           span.setStatus({ code: SpanStatusCode.ERROR, message: (err as Error).message });
           throw err;
@@ -188,7 +188,7 @@ export class RabbitMqService implements OnModuleDestroy {
       contextFromCarrier(headers),
       async (span) => {
         const result = await fn();
-        messagesConsumed.inc({ queue, routing_key: routingKey, result });
+        eventsConsumed.inc({ queue, routing_key: routingKey, result });
         span.setAttribute('techstore.result', result);
         if (result !== 'ok') span.setStatus({ code: SpanStatusCode.ERROR, message: result });
         span.end();

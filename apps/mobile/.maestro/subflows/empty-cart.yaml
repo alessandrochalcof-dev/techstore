@@ -1,0 +1,14 @@
+# Vacía el carrito restando unidades hasta que aparezca el estado vacío.
+appId: dev.techstore.mobile
+---
+- tapOn:
+    id: tab-cart
+- repeat:
+    while:
+      visible:
+        id: cart-minus-.*
+    commands:
+      - tapOn:
+          id: cart-minus-.*
+- tapOn:
+    id: tab-catalog

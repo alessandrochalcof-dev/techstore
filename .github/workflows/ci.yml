@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -31,6 +32,13 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l services/catalog services/inventory | tee /dev/stderr)"
       - run: pnpm turbo run lint typecheck
+
+  prometheus:
+    name: Prometheus y Alertmanager (promtool, amtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: infra/prometheus/check.sh
 
   unit:
     name: Tests unitarios y de contrato

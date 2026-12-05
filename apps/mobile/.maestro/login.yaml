@@ -1,0 +1,29 @@
+# Login opcional (tag "login", excluido por defecto): depende del navegador del sistema y de la
+# pantalla de Keycloak, así que no es estable. Credenciales solo por variables:
+#   maestro test -e KC_USER=... -e KC_PASSWORD=... --include-tags login apps/mobile/.maestro/login.yaml
+appId: dev.techstore.mobile
+name: Login con Keycloak
+tags:
+  - login
+---
+- runFlow: subflows/open-app.yaml
+- tapOn:
+    id: tab-profile
+- tapOn:
+    id: sign-in
+- extendedWaitUntil:
+    visible:
+      id: username
+    timeout: 30000
+- tapOn:
+    id: username
+- inputText: ${KC_USER}
+- tapOn:
+    id: password
+- inputText: ${KC_PASSWORD}
+- tapOn:
+    id: kc-login
+- extendedWaitUntil:
+    notVisible:
+      id: sign-in
+    timeout: 30000

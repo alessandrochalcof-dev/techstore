@@ -1,5 +1,11 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source';
-import { BrowserEvents, on, renewSession, useSession } from '@techstore/session';
+import {
+  BrowserEvents,
+  CLIENT_PLATFORM_HEADER,
+  on,
+  renewSession,
+  useSession,
+} from '@techstore/session';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ordersKeys } from './api';
@@ -61,7 +67,11 @@ export function useOrderStream(): StreamState {
         try {
           await fetchEventSource(`${API_URL}/notifications/stream`, {
             signal: controller.signal,
-            headers: { Authorization: `Bearer ${current}`, Accept: 'text/event-stream' },
+            headers: {
+              ...CLIENT_PLATFORM_HEADER,
+              Authorization: `Bearer ${current}`,
+              Accept: 'text/event-stream',
+            },
             // Sigue conectado con la pestaña en segundo plano (no se pierden cambios de estado).
             openWhenHidden: true,
             async onopen(res) {

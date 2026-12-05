@@ -1,6 +1,7 @@
 # Arquitectura de TechStore
 
-E-commerce distribuido y orientado a eventos. El navegador entra **solo por el WAF**
+E-commerce distribuido y orientado a eventos. El navegador y la **app móvil** (React Native,
+Android e iOS) entran **solo por el WAF**
 (ModSecurity + OWASP CRS, `https://localhost`), que sirve el **Shell** y sus tres
 microfrontends bajo el mismo origen y reenvía la API a **Kong**. La identidad la da **Keycloak**
 (OIDC, tokens RS256). Cinco microservicios (tres en NestJS, dos en Go) tienen cada uno **su
@@ -22,8 +23,14 @@ flowchart LR
     mcat <-. "CustomEvent<br/>cart:*, order:created" .-> mcart
   end
 
+  subgraph Movil["App móvil (Expo + React Native)"]
+    app["Android · iOS<br/>tokens en SecureStore<br/>X-Client-Platform: android | ios"]
+  end
+
   kc["Keycloak :8180 (HTTPS)<br/>realm techstore · RS256 · JWKS"]
-  shell -- "OIDC Code + PKCE" --> kc
+  shell -- "OIDC Code + PKCE<br/>cliente techstore-web" --> kc
+  app -- "OIDC Code + PKCE (navegador del sistema)<br/>cliente techstore-mobile · techstore://auth/callback" --> kc
+  app -- "HTTPS /api (REST, SSE con Bearer)" --> waf
 
   waf["WAF :443 (80 → 301)<br/>nginx + ModSecurity + OWASP CRS<br/>HSTS · CSP · reglas propias"]
   Navegador -- "HTTPS (mismo origen)" --> waf
@@ -77,28 +84,30 @@ flowchart LR
   catalog -- "caché de listados" --- redis
   notif -- "idempotencia de correos" --- redis
 
-  subgraph Observabilidad["Observabilidad (127.0.0.1)"]
+  subgraph Observabilidad["Observabilidad (127.0.0.1; detalle en 1.3)"]
     prom[Prometheus :9090] --> graf[Grafana :3300]
+    prom --> am[Alertmanager :9093]
     jaeger[Jaeger :16686]
   end
-  prom -. "/metrics (HTTPS)" .-> kong & catalog & order & inv & payment & notif & bus
+  prom -. "/metrics (red interna, TLS)" .-> kong & catalog & order & inv & payment & notif & bus
   kong & order & inv & payment & catalog & notif -. "OTLP" .-> jaeger
 ```
 
-| Pieza        | Tecnología                                      | Responsabilidad                                                                    |
-| ------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------- |
-| WAF          | nginx + ModSecurity v3 + OWASP CRS 4            | Único punto público: TLS del navegador, filtrado de ataques, cabeceras, HTTP→HTTPS |
-| Keycloak     | Keycloak 26 (OIDC)                              | Login, registro, roles; emite tokens RS256 y publica la JWKS                       |
-| Shell        | React 18, Webpack 5 MF, Zustand, oidc-client-ts | Layout, rutas, login OIDC (PKCE), token en memoria y renovación silenciosa         |
-| mfe-catalog  | React, TanStack Query                           | Listado, búsqueda, filtros y detalle; emite `cart:item-added`                      |
-| mfe-cart     | React                                           | Carrito en `localStorage`, checkout validado, `POST /api/orders`                   |
-| mfe-orders   | React, TanStack Query, fetch-event-source       | Lista y detalle de pedidos con estado en vivo (SSE con Bearer en la cabecera)      |
-| Kong         | Kong 3 DB-less (`gateway/kong.yml`)             | Gateway detrás del WAF: JWT RS256, límites, CORS, correlation-id, métricas         |
-| catalog      | Go, chi, pgx, Redis                             | CRUD de productos (escritura solo admin) con caché                                 |
-| inventory    | Go, gRPC, pgx                                   | Stock y reservas; `CheckStock` gRPC; consume `order.created` y pagos               |
-| order        | NestJS, TypeORM, Outbox                         | Crea pedidos y orquesta su estado según los eventos de la saga                     |
-| payment      | NestJS, TypeORM, Outbox                         | Cobro simulado por tokens de prueba                                                |
-| notification | NestJS, Redis                                   | Correo simulado (log) y SSE de cambios de estado por usuario                       |
+| Pieza        | Tecnología                                                | Responsabilidad                                                                                             |
+| ------------ | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| WAF          | nginx + ModSecurity v3 + OWASP CRS 4                      | Único punto público: TLS del navegador, filtrado de ataques, cabeceras, HTTP→HTTPS                          |
+| Keycloak     | Keycloak 26 (OIDC)                                        | Login, registro, roles; emite tokens RS256 y publica la JWKS                                                |
+| App móvil    | Expo + React Native, Expo Router, TanStack Query, Zustand | Android (físico por USB) e iOS (simulador): login PKCE, catálogo, carrito, checkout y pedidos en vivo (SSE) |
+| Shell        | React 18, Webpack 5 MF, Zustand, oidc-client-ts           | Layout, rutas, login OIDC (PKCE), token en memoria y renovación silenciosa                                  |
+| mfe-catalog  | React, TanStack Query                                     | Listado, búsqueda, filtros y detalle; emite `cart:item-added`                                               |
+| mfe-cart     | React                                                     | Carrito en `localStorage`, checkout validado, `POST /api/orders`                                            |
+| mfe-orders   | React, TanStack Query, fetch-event-source                 | Lista y detalle de pedidos con estado en vivo (SSE con Bearer en la cabecera)                               |
+| Kong         | Kong 3 DB-less (`gateway/kong.yml`)                       | Gateway detrás del WAF: JWT RS256, límites, CORS, correlation-id, métricas                                  |
+| catalog      | Go, chi, pgx, Redis                                       | CRUD de productos (escritura solo admin) con caché                                                          |
+| inventory    | Go, gRPC, pgx                                             | Stock y reservas; `CheckStock` gRPC; consume `order.created` y pagos                                        |
+| order        | NestJS, TypeORM, Outbox                                   | Crea pedidos y orquesta su estado según los eventos de la saga                                              |
+| payment      | NestJS, TypeORM, Outbox                                   | Cobro simulado por tokens de prueba                                                                         |
+| notification | NestJS, Redis                                             | Correo simulado (log) y SSE de cambios de estado por usuario                                                |
 
 ### 1.1 TLS en cada salto
 
@@ -150,6 +159,48 @@ sequenceDiagram
   SV-->>U: 200
   Note over S,KC: antes de caducar: signinSilent en un iframe (sesión de Keycloak)<br/>ante un 401: una sola renovación y reintento
 ```
+
+### 1.3 Observabilidad: Prometheus, Alertmanager y Grafana
+
+Prometheus scrapea **cada componente por la red interna de Docker**, validando TLS con la CA local
+(`ca_file`, nunca `insecure_skip_verify`). `/metrics` no tiene ruta pública: el WAF y Kong la
+responden con 404. Prometheus, Alertmanager y Grafana solo escuchan en `127.0.0.1`.
+
+```mermaid
+flowchart LR
+  subgraph Clientes
+    web["Navegador<br/>X-Client-Platform: web"]
+    mob["App móvil<br/>X-Client-Platform: android | ios"]
+  end
+  waf[WAF] --> kong[Kong]
+  web & mob --> waf
+  kong --> svc["order · payment · notification<br/>catalog · inventory"]
+
+  subgraph Interna["Red interna de Docker (sin puertos publicados)"]
+    svc
+    kong
+    kc[Keycloak :9000]
+    rmq["RabbitMQ :15691<br/>(general + por cola)"]
+    pge[postgres-exporter :9187] --- pg[(PostgreSQL)]
+    rde[redis-exporter :9121] --- rd[(Redis)]
+    wafe["waf-exporter :9113<br/>waf-log-exporter :9114"] --- waf
+    cad[cAdvisor :8080<br/>contenedores]
+  end
+
+  prom["Prometheus<br/>127.0.0.1:9090<br/>reglas de grabación + 11 alertas"]
+  prom -. "HTTPS /metrics<br/>client_platform por petición" .-> svc
+  prom -. "HTTPS Status API :8100" .-> kong
+  prom -. "HTTP (gestión, solo red interna)" .-> kc
+  prom -. HTTPS .-> rmq & pge & rde & wafe
+  prom -. HTTP .-> cad
+  prom -- "alertas (HTTPS)" --> am["Alertmanager<br/>127.0.0.1:9093<br/>agrupa · inhibe · silencia"]
+  am -- "webhook (HTTPS)" --> al["alert-logger<br/>(correo simulado: log JSON)"]
+  prom --> graf["Grafana 127.0.0.1:3300<br/>4 dashboards provisionados"]
+```
+
+Las peticiones HTTP se etiquetan con `client_platform` (`web`, `android`, `ios` o `unknown`) a partir
+de `X-Client-Platform`; así el dashboard RED separa el tráfico de la web y de cada app móvil.
+Métricas, alertas y consultas: [observabilidad.md](observabilidad.md).
 
 ## 2. Secuencia de «Comprar» (saga coreografiada)
 

@@ -1,0 +1,7 @@
+# Generados por Expo (Continuous Native Generation: se crean con prebuild / expo run).
+android/
+ios/
+.expo/
+expo-env.d.ts
+dist/
+.env

@@ -1,3 +1,4 @@
+import { paymentsTotal } from './payments.metrics';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   PaymentApprovedV1,
@@ -47,8 +48,9 @@ export class PaymentsService {
   }
 
   /** stock.reserved: cobra (simulado) y deja payment.approved / payment.failed en el outbox. */
-  charge(event: StockReserved): Promise<boolean> {
-    return processOnce(this.dataSource, event.eventId, event.type, async (em) => {
+  async charge(event: StockReserved): Promise<boolean> {
+    let approved: boolean | null = null;
+    const processed = await processOnce(this.dataSource, event.eventId, event.type, async (em) => {
       const payment = await em.findOne(Payment, {
         where: { orderId: event.payload.orderId },
         lock: { mode: 'pessimistic_write' },
@@ -62,6 +64,7 @@ export class PaymentsService {
         this.config.maxAmountCents,
       );
       const { orderId, userId } = payment;
+      approved = result.approved;
       if (result.approved) {
         await em.update(Payment, { id: payment.id }, { status: PaymentStatus.Approved });
         await addToOutbox(
@@ -100,5 +103,10 @@ export class PaymentsService {
         correlationId: event.correlationId,
       });
     });
+    // Solo tras el commit: una transacción revertida (y reintentada) no cuenta dos veces.
+    if (processed && approved !== null) {
+      paymentsTotal.inc({ result: approved ? 'approved' : 'failed' });
+    }
+    return processed;
   }
 }

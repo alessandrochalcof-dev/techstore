@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/techstore/inventory/internal/stock"
@@ -26,13 +27,15 @@ type Publisher interface {
 // guardan en la misma transacción. Si el mensaje se reentrega, no se vuelve a reservar: se
 // republica el mismo evento resultante (mismo eventId), por si la publicación anterior falló.
 type OrderCreatedHandler struct {
-	db  *pgxpool.Pool
-	pub Publisher
-	log *slog.Logger
+	db           *pgxpool.Pool
+	pub          Publisher
+	log          *slog.Logger
+	reservations *prometheus.CounterVec
 }
 
-func NewOrderCreatedHandler(db *pgxpool.Pool, pub Publisher, log *slog.Logger) *OrderCreatedHandler {
-	return &OrderCreatedHandler{db: db, pub: pub, log: log}
+// NewOrderCreatedHandler: reservations cuenta cada reserva nueva por resultado (reserved | failed).
+func NewOrderCreatedHandler(db *pgxpool.Pool, pub Publisher, log *slog.Logger, reservations *prometheus.CounterVec) *OrderCreatedHandler {
+	return &OrderCreatedHandler{db: db, pub: pub, log: log, reservations: reservations}
 }
 
 func (h *OrderCreatedHandler) Handle(ctx context.Context, d amqp.Delivery) error {
@@ -76,6 +79,14 @@ func (h *OrderCreatedHandler) Handle(ctx context.Context, d amqp.Delivery) error
 	})
 	if err != nil {
 		return err
+	}
+	// Solo reservas nuevas y confirmadas en la base: una reentrega (duplicate) no cuenta otra vez.
+	if !duplicate {
+		outcome := "failed"
+		if result.Type == StockReserved {
+			outcome = "reserved"
+		}
+		h.reservations.WithLabelValues(outcome).Inc()
 	}
 	if err := h.pub.PublishEvent(ctx, result); err != nil {
 		return err

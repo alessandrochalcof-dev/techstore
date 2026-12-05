@@ -12,6 +12,8 @@ import { InventoryClient, StockItem } from '../clients/inventory.client';
 import { CreateOrderDto, OrderResponseDto } from './dto/order.dto';
 import { orderCancelledEvent, orderConfirmedEvent, orderCreatedEvent } from './events';
 import { Order, OrderItem, OrderStatus } from './order.entity';
+import { ClientPlatform } from '@techstore/nest-common';
+import { recordOrderCancelled, recordOrderConfirmed, recordOrderCreated } from './orders.metrics';
 import { OrdersRepository } from './orders.repository';
 
 /** Suma cantidades de productos repetidos, conservando el orden de aparición. */
@@ -40,6 +42,7 @@ export class OrdersService {
     dto: CreateOrderDto,
     correlationId: string,
     accessToken: string,
+    platform: ClientPlatform = 'unknown',
   ): Promise<OrderResponseDto> {
     const items = mergeItems(dto.items);
 
@@ -106,6 +109,7 @@ export class OrdersService {
       order,
       orderCreatedEvent(order, dto.paymentToken ?? PaymentTestTokens.Approve, correlationId),
     );
+    recordOrderCreated(platform);
     this.logger.log({ message: 'pedido creado', orderId: saved.id, correlationId });
     return OrderResponseDto.from(saved);
   }
@@ -121,36 +125,48 @@ export class OrdersService {
   }
 
   /** payment.approved: PENDING → CONFIRMED y emite order.confirmed. Idempotente por eventId. */
-  confirm(eventId: string, orderId: string, correlationId: string): Promise<boolean> {
-    return this.repo.transitionOnce(eventId, 'payment.approved', orderId, (order) => {
-      if (order.status !== OrderStatus.Pending) {
-        this.logger.warn({ message: 'payment.approved ignorado', orderId, status: order.status });
-        return null;
-      }
-      this.logger.log({ message: 'pedido confirmado', orderId, correlationId });
-      return {
-        status: OrderStatus.Confirmed,
-        event: orderConfirmedEvent(orderId, order.userId, correlationId),
-      };
-    });
+  async confirm(eventId: string, orderId: string, correlationId: string): Promise<boolean> {
+    let createdAt: Date | null = null;
+    const processed = await this.repo.transitionOnce(
+      eventId,
+      'payment.approved',
+      orderId,
+      (order) => {
+        if (order.status !== OrderStatus.Pending) {
+          this.logger.warn({ message: 'payment.approved ignorado', orderId, status: order.status });
+          return null;
+        }
+        createdAt = order.createdAt;
+        this.logger.log({ message: 'pedido confirmado', orderId, correlationId });
+        return {
+          status: OrderStatus.Confirmed,
+          event: orderConfirmedEvent(orderId, order.userId, correlationId),
+        };
+      },
+    );
+    // Solo tras el commit: una transacción revertida no cuenta.
+    if (processed && createdAt) recordOrderConfirmed(createdAt);
+    return processed;
   }
 
   /**
    * stock.failed / payment.failed: PENDING → CANCELLED y emite order.cancelled (compensación).
    * Idempotente por eventId. Devuelve false si el evento ya se había procesado.
    */
-  cancel(
+  async cancel(
     eventId: string,
     routingKey: string,
     orderId: string,
     reason: string,
     correlationId: string,
   ): Promise<boolean> {
-    return this.repo.transitionOnce(eventId, routingKey, orderId, (order) => {
+    let cancelled = false;
+    const processed = await this.repo.transitionOnce(eventId, routingKey, orderId, (order) => {
       if (order.status !== OrderStatus.Pending) {
         this.logger.warn({ message: `${routingKey} ignorado`, orderId, status: order.status });
         return null;
       }
+      cancelled = true;
       this.logger.log({ message: 'pedido cancelado', orderId, reason, routingKey, correlationId });
       return {
         status: OrderStatus.Cancelled,
@@ -158,5 +174,7 @@ export class OrdersService {
         event: orderCancelledEvent(orderId, order.userId, reason, correlationId),
       };
     });
+    if (processed && cancelled) recordOrderCancelled(routingKey);
+    return processed;
   }
 }

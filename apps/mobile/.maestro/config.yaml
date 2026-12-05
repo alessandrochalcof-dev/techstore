@@ -1,0 +1,5 @@
+# Maestro: flows de la app móvil (ver apps/mobile/README.md, sección "E2E con Maestro").
+flows:
+  - '*.yaml'
+excludeTags:
+  - login

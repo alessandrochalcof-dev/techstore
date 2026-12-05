@@ -1,0 +1,22 @@
+# Abre la app (dev client) contra Metro en localhost:8081 (adb reverse) sin borrar el estado:
+# la sesión de Keycloak guardada en expo-secure-store se conserva entre ejecuciones.
+appId: dev.techstore.mobile
+---
+- launchApp:
+    clearState: false
+    stopApp: true
+- openLink: exp+techstore://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081
+- runFlow:
+    when:
+      visible: 'Continue'
+    commands:
+      - tapOn: 'Continue'
+- runFlow:
+    when:
+      visible: 'Reload'
+    commands:
+      - back
+- extendedWaitUntil:
+    visible:
+      id: catalog-search
+    timeout: 120000

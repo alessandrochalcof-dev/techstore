@@ -99,6 +99,11 @@ services:
       KC_HTTPS_CERTIFICATE_KEY_FILE: /etc/techstore/tls/server.key
       KC_HTTP_MANAGEMENT_SCHEME: http
       KC_HEALTH_ENABLED: 'true'
+      # /metrics en la interfaz de gestión (9000, solo red interna) para Prometheus.
+      KC_METRICS_ENABLED: 'true'
+      # keycloak_user_events_total{event,error}: logins correctos y fallidos (alerta y dashboard).
+      KC_EVENT_METRICS_USER_ENABLED: 'true'
+      KC_EVENT_METRICS_USER_TAGS: realm,clientId
       KC_PROXY_HEADERS: xforwarded
       KC_LOG_CONSOLE_OUTPUT: json
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
@@ -310,7 +315,10 @@ services:
       KONG_NGINX_PROXY_GRPC_SSL_TRUSTED_CERTIFICATE: /etc/techstore/tls/ca.crt
       KONG_NGINX_PROXY_GRPC_SSL_SERVER_NAME: 'on'
       KONG_NGINX_PROXY_GRPC_SSL_NAME: inventory
-      KONG_STATUS_LISTEN: 0.0.0.0:8100
+      # Status API (métricas para Prometheus) solo por HTTPS y solo en la red interna.
+      KONG_STATUS_LISTEN: 0.0.0.0:8100 ssl
+      KONG_STATUS_SSL_CERT: /etc/techstore/tls/server.crt
+      KONG_STATUS_SSL_CERT_KEY: /etc/techstore/tls/server.key
       KONG_PROXY_ERROR_LOG: /dev/stderr
       KONG_ADMIN_ACCESS_LOG: 'off'
       KONG_ADMIN_ERROR_LOG: /dev/stderr
@@ -456,6 +464,8 @@ services:
     depends_on:
       kong: { condition: service_healthy }
       shell: { condition: service_healthy }
+      # nginx resuelve el destino del syslog al arrancar.
+      waf-log-exporter: { condition: service_healthy }
     networks: [techstore]
 
   # --- Observabilidad -------------------------------------------------------------------
@@ -471,13 +481,152 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
     volumes:
-      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
       - *ca-volume
       - prometheus_data:/prometheus
     ports:
       - '127.0.0.1:${PROMETHEUS_PORT:-9090}:9090'
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:9090/-/healthy']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [techstore]
+
+  # --- Exporters de Prometheus (solo red interna; /metrics por HTTPS con la CA local) ------
+  # El mismo web-config.yml (exporter-toolkit) activa TLS en postgres- y nginx-exporter.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    command: ['--web.config.file=/etc/techstore/web-config.yml']
+    environment:
+      # Conexión a PostgreSQL con TLS validando CA y nombre (verify-full), como los servicios.
+      DATA_SOURCE_URI: postgres:5432/postgres?sslmode=verify-full&sslrootcert=/etc/techstore/tls/ca.crt
+      DATA_SOURCE_USER: ${POSTGRES_USER:?}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - ./observability/exporters/web-config.yml:/etc/techstore/web-config.yml:ro
+      - *ca-volume
+      - ./certs/postgres-exporter/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/postgres-exporter/tls.key:/etc/techstore/tls/server.key:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [techstore]
+
+  # Redis no usa TLS en este proyecto: el exporter lo lee en claro por la red interna y sirve
+  # sus propias métricas por HTTPS.
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.74.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_EXPORTER_TLS_SERVER_CERT_FILE: /etc/techstore/tls/server.crt
+      REDIS_EXPORTER_TLS_SERVER_KEY_FILE: /etc/techstore/tls/server.key
+    volumes:
+      - ./certs/redis-exporter/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/redis-exporter/tls.key:/etc/techstore/tls/server.key:ro
+    depends_on:
+      redis: { condition: service_healthy }
+    networks: [techstore]
+
+  # Lee el stub_status interno del WAF (https://waf:8444, no publicado) validando la CA.
+  waf-exporter:
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    command:
+      - --nginx.scrape-uri=https://waf:8444/stub_status
+      - --nginx.ssl-ca-cert=/etc/techstore/tls/ca.crt
+      - --web.config.file=/etc/techstore/web-config.yml
+    volumes:
+      - ./observability/exporters/web-config.yml:/etc/techstore/web-config.yml:ro
+      - *ca-volume
+      - ./certs/waf-exporter/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/waf-exporter/tls.key:/etc/techstore/tls/server.key:ro
+    depends_on:
+      waf: { condition: service_healthy }
+    networks: [techstore]
+
+  # Métricas de cada contenedor (CPU, memoria, red). Solo lectura sobre el host de Docker.
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    command:
+      [
+        '--docker_only=true',
+        '--housekeeping_interval=10s',
+        '--store_container_labels=false',
+        '--whitelisted_container_labels=com.docker.compose.service',
+      ]
+    privileged: true
+    devices: ['/dev/kmsg']
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks: [techstore]
+
+  # Cuenta las respuestas del WAF por código a partir de su access log (syslog UDP interno).
+  waf-log-exporter:
+    image: node:22-alpine
+    command: ['node', '/app/waf-log-exporter.mjs']
+    volumes:
+      - ./observability/waf-log-exporter.mjs:/app/waf-log-exporter.mjs:ro
+      - *ca-volume
+      - ./certs/waf-log-exporter/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/waf-log-exporter/tls.key:/etc/techstore/tls/server.key:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('https://localhost:9114/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/techstore/tls/ca.crt
+    networks: [techstore]
+
+  # --- Alertas ---------------------------------------------------------------------------
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.config.file=/etc/techstore/web-config.yml
+      - --web.external-url=https://localhost:${ALERTMANAGER_PORT:-9093}
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./observability/exporters/web-config.yml:/etc/techstore/web-config.yml:ro
+      - *ca-volume
+      - ./certs/alertmanager/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/alertmanager/tls.key:/etc/techstore/tls/server.key:ro
+    ports:
+      - '127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093'
+    depends_on:
+      alert-logger: { condition: service_healthy }
+    networks: [techstore]
+
+  # Receptor webhook de Alertmanager: registra cada alerta en JSON (correo simulado).
+  alert-logger:
+    image: node:22-alpine
+    command: ['node', '/app/alert-logger.mjs']
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-guardia@techstore.dev}
+      NODE_EXTRA_CA_CERTS: /etc/techstore/tls/ca.crt
+    volumes:
+      - ./observability/alert-logger.mjs:/app/alert-logger.mjs:ro
+      - *ca-volume
+      - ./certs/alert-logger/tls.crt:/etc/techstore/tls/server.crt:ro
+      - ./certs/alert-logger/tls.key:/etc/techstore/tls/server.key:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('https://localhost:8443/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 3s
       retries: 10

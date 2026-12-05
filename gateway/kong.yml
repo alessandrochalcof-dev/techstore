@@ -93,6 +93,18 @@ services:
               # Solo cabecera: el navegador usa fetch-event-source con Authorization: Bearer.
               uri_param_names: []
 
+  # /metrics nunca se publica por el proxy: cualquier ruta que termine en /metrics → 404.
+  # Ruta regex con regex_priority alto: gana a las de prefijo (/api/orders, …).
+  - name: metrics-blocked
+    url: https://localhost:8100
+    routes:
+      - name: metrics-blocked
+        paths: ['~/metrics/?$', '~/.*/metrics/?$']
+        regex_priority: 1000
+        plugins:
+          - name: request-termination
+            config: { status_code: 404, message: 'Not Found' }
+
   # Demostración gRPC: Kong proxifica HTTP/2 (puerto 9080) hacia Inventory. Solo se expone
   # CheckStock (lectura); Reserve/Release quedan internos, los usa la saga por eventos.
   - name: inventory-grpc
@@ -143,7 +155,7 @@ plugins:
     config: { minute: ${GLOBAL_RATE_LIMIT_PER_MINUTE}, policy: local, limit_by: ip }
   - name: request-size-limiting
     config: { allowed_payload_size: 1, size_unit: megabytes }
-  # Métricas en el status API (kong:8100/metrics, solo red interna) que recoge Prometheus.
+  # Métricas en el status API (https://kong:8100/metrics, solo red interna) que recoge Prometheus.
   - name: prometheus
     config:
       status_code_metrics: true
