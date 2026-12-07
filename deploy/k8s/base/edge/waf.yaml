@@ -27,6 +27,8 @@ kind: Deployment
 metadata:
   name: waf
   namespace: techstore-edge
+  annotations:
+    ignore-check.kube-linter.io/no-read-only-root-fs: "nginx y ModSecurity generan su configuración y escriben temporales al arrancar"
 spec:
   replicas: 1
   selector:

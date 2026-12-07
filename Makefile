@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test k8s-monitor-test k8s-alert-test k8s-grafana k8s-prometheus k8s-security-check k8s-netpol k8s-scan k8s-demo-hpa k8s-demo-rollout k8s-demo-failover
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test k8s-monitor-test k8s-alert-test k8s-grafana k8s-prometheus k8s-security-check k8s-netpol k8s-scan k8s-demo-hpa k8s-demo-rollout k8s-demo-failover k8s-validate
 
 .env:
 	cp .env.example .env
@@ -194,3 +194,8 @@ k8s-demo-rollout:
 # reprogramados y vuelve a iniciar el nodo.
 k8s-demo-failover:
 	bash deploy/k8s/scripts/demo.sh failover
+
+# Validación estática de los manifiestos, sin clúster: kustomize build de cada overlay,
+# kubeconform (esquemas de la API y de los CRD) y kube-linter. También corre en CI.
+k8s-validate:
+	bash deploy/k8s/scripts/validate.sh

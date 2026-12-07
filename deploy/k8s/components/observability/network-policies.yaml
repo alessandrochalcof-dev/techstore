@@ -26,6 +26,8 @@ kind: NetworkPolicy
 metadata:
   name: alertmanager-observability
   namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: "los pods los crea el chart kube-prometheus-stack"
 spec:
   podSelector:
     matchLabels:
@@ -57,6 +59,8 @@ kind: NetworkPolicy
 metadata:
   name: grafana-observability
   namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: "los pods los crea el chart kube-prometheus-stack"
 spec:
   podSelector:
     matchLabels:
@@ -94,6 +98,8 @@ kind: NetworkPolicy
 metadata:
   name: kube-prometheus-stack-prometheus-operator-observability
   namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: "los pods los crea el chart kube-prometheus-stack"
 spec:
   podSelector:
     matchLabels:
@@ -130,6 +136,8 @@ kind: NetworkPolicy
 metadata:
   name: kube-state-metrics-observability
   namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: "los pods los crea el chart kube-prometheus-stack"
 spec:
   podSelector:
     matchLabels:
@@ -159,6 +167,8 @@ kind: NetworkPolicy
 metadata:
   name: prometheus-observability
   namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: "los pods los crea el chart kube-prometheus-stack"
 spec:
   podSelector:
     matchLabels:

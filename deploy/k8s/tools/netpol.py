@@ -104,6 +104,17 @@ def peer(ns, component, same_ns):
     return out + selector(component, 12)
 
 
+# Pods que crea el chart kube-prometheus-stack, no estos manifiestos: kube-linter no los ve y
+# daría la política por huérfana.
+HELM_PODS = {"prometheus", "alertmanager", "grafana", "kube-state-metrics", "kube-prometheus-stack-prometheus-operator"}
+
+
+def helm_note(component):
+    if component not in HELM_PODS:
+        return ""
+    return '  annotations:\n    ignore-check.kube-linter.io/dangling-networkpolicy: "los pods los crea el chart kube-prometheus-stack"\n'
+
+
 def render(flows, suffix, header):
     ingress, egress = defaultdict(list), defaultdict(list)
     for src, dst, ports, why in flows:
@@ -116,7 +127,7 @@ def render(flows, suffix, header):
     docs = []
     for ns, component in sorted(set(ingress) | set(egress)):
         types = [t for t, m in (("Ingress", ingress), ("Egress", egress)) if (ns, component) in m]
-        doc = f"apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: {component}{suffix}\n  namespace: {ns}\nspec:\n  podSelector:\n{selector(component, 4)}  policyTypes: [{', '.join(types)}]\n"
+        doc = f"apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: {component}{suffix}\n  namespace: {ns}\n{helm_note(component)}spec:\n  podSelector:\n{selector(component, 4)}  policyTypes: [{', '.join(types)}]\n"
         for key, field, table in (("ingress", "from", ingress), ("egress", "to", egress)):
             rules = table.get((ns, component))
             if not rules:
