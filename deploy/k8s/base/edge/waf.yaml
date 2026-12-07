@@ -145,3 +145,15 @@ spec:
         - name: config
           configMap:
             name: waf-config
+---
+# Como mucho un pod fuera a la vez en un drenaje de nodo (con 2 réplicas siempre queda una).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: waf
+  namespace: techstore-edge
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: waf

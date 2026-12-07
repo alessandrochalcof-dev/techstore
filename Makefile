@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-data-test k8s-edge-test
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test
 
 .env:
 	cp .env.example .env
@@ -130,10 +130,15 @@ k8s-netpol-test:
 	bash deploy/k8s/scripts/netpol-check.sh
 
 # Instala cert-manager, ajusta Traefik, genera los Secrets que falten y aplica el overlay con el
-# tag del último k8s-build y las URLs de PUBLIC_HOST. Espera a datos, migraciones, Keycloak,
-# Kong y WAF. Idempotente.
+# tag del último k8s-build y las URLs de PUBLIC_HOST. Espera, en orden, a datos, migraciones,
+# Keycloak, servicios, seed, frontends, Kong y WAF. Idempotente.
 k8s-deploy:
 	bash deploy/k8s/scripts/deploy.sh
+
+# Pruebas de humo (pods, entrada, saga, réplicas de Order e Inventory, app móvil) y E2E de
+# Playwright contra el clúster. K8S_E2E_RUNS=3 repite Playwright tres veces.
+k8s-test:
+	bash deploy/k8s/scripts/test.sh
 
 # Capa de datos: TLS verificado (y rechazo sin la CA correcta), bases, migraciones y topología.
 k8s-data-test:

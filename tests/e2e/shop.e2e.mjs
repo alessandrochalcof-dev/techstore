@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { launchBrowser } from './browser.mjs';
 import { registerInBrowser } from './keycloak.mjs';
-import { compose, waitHealthy } from './stack.mjs';
+import { startService, stopService, waitHealthy } from './stack.mjs';
 import { productInStock } from './stock.mjs';
 
 const SHELL = process.env.E2E_SHELL_URL ?? 'https://localhost';
@@ -155,7 +155,7 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
   });
 
   it('si mfe-orders se cae, catálogo y carrito siguen funcionando', async () => {
-    compose('stop', 'mfe-orders');
+    stopService('mfe-orders');
     try {
       await waitHealthy(ORDERS_REMOTE, false);
       // Misma sesión, recarga completa: el remote ya no se puede cargar.
@@ -168,7 +168,7 @@ describe('Compra desde el navegador: carrito, checkout y pedido en vivo', () => 
       await fresh.getByRole('link', { name: /^Carrito/ }).click();
       await fresh.getByRole('button', { name: 'Ir a pagar' }).waitFor();
     } finally {
-      compose('start', 'mfe-orders');
+      startService('mfe-orders');
       await waitHealthy(ORDERS_REMOTE, true);
     }
   });

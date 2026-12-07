@@ -24,16 +24,17 @@ detiene y dice qué contenedor lo usa.
 
 ## Comandos
 
-| Comando                | Qué hace                                                                                                                                                                                                         |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make k8s-up`          | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca.                                                             |
-| `make k8s-build`       | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                                                                                        |
-| `make k8s-deploy`      | Instala cert-manager, ajusta Traefik, genera los Secrets que falten y aplica el overlay con el tag del último build y las URLs de `PUBLIC_HOST`. Espera a datos, migraciones, Keycloak, Kong y WAF. Idempotente. |
-| `make k8s-data-test`   | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                                                                     |
-| `make k8s-edge-test`   | Comprueba la entrada desde este equipo: redirección a HTTPS, cabeceras, login PKCE, `iss`, 401 y 403.                                                                                                            |
-| `make k8s-status`      | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                                                                                |
-| `make k8s-netpol-test` | Comprueba que el CNI aplica NetworkPolicies.                                                                                                                                                                     |
-| `make k8s-down`        | Elimina el clúster y sus volúmenes.                                                                                                                                                                              |
+| Comando                | Qué hace                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make k8s-up`          | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca.                                                                                                    |
+| `make k8s-build`       | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                                                                                                                               |
+| `make k8s-deploy`      | Instala cert-manager, ajusta Traefik, genera los Secrets que falten y aplica el overlay con el tag del último build y las URLs de `PUBLIC_HOST`. Espera, en orden, a datos, migraciones, Keycloak, servicios, seed, frontends, Kong y WAF. Idempotente. |
+| `make k8s-test`        | Pruebas de humo (pods, entrada, saga, réplicas de Order e Inventory, app móvil) y E2E de Playwright contra el clúster. `K8S_E2E_RUNS=3` repite Playwright tres veces.                                                                                   |
+| `make k8s-data-test`   | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                                                                                                            |
+| `make k8s-edge-test`   | Comprueba la entrada desde este equipo: redirección a HTTPS, cabeceras, login PKCE, `iss`, 401 y 403.                                                                                                                                                   |
+| `make k8s-status`      | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                                                                                                                       |
+| `make k8s-netpol-test` | Comprueba que el CNI aplica NetworkPolicies.                                                                                                                                                                                                            |
+| `make k8s-down`        | Elimina el clúster y sus volúmenes.                                                                                                                                                                                                                     |
 
 Variables (en `.env` o en la línea de comandos):
 
@@ -94,13 +95,13 @@ deploy/k8s/
   base/                 namespaces
   base/data/            PostgreSQL, RabbitMQ, Redis, certificados y Jobs de migración
   base/identity/        Keycloak, su certificado y su Ingress
-  base/apps/            Kong, el Job kong-config y los certificados de los servicios
+  base/apps/            Kong, Job kong-config, servicios, frontends, seed, ConfigMaps y certificados
   base/edge/            WAF, Ingress, certificado público y transporte TLS de Traefik
   platform/             cert-manager (valores y ClusterIssuer) y ajustes de Traefik
   secrets/              plantillas de los Secrets (sin valores)
   overlays/dev/         réplicas y observabilidad completas
   overlays/lite/        réplicas en 1, sin kube-prometheus-stack, Jaeger ni cAdvisor
-  scripts/              cluster.sh, build.sh, deploy.sh, *-check.sh y lib.sh
+  scripts/              cluster.sh, build.sh, deploy.sh, test.sh, *-check.sh y lib.sh
   tests/                manifiestos de las pruebas (netpol, data)
   VERSION               versión del despliegue (primera parte del tag de las imágenes)
 ```
@@ -122,7 +123,8 @@ Kustomize necesita un permiso explícito. Para ver lo que aplica un overlay sin 
 kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/lite
 ```
 
-El overlay `dev` pone 2 réplicas del WAF y de Kong, repartidas entre nodos; `lite` deja 1.
+El overlay `dev` pone 2 réplicas de WAF, Kong, Catalog, Order y Shell, repartidas entre nodos;
+`lite` deja 1 de cada uno.
 
 ## Imágenes
 
@@ -211,7 +213,8 @@ Cada componente declara un `Certificate` y recibe un Secret con `tls.crt`, `tls.
   marcadores en memoria y envía el resultado a `kubectl apply` por la entrada estándar: los
   valores no se escriben en disco, no van en argumentos de comandos y no aparecen en los logs.
 - Los cuatro primeros están en `techstore-data` y sus valores son siempre aleatorios,
-  independientes de `.env`. `postgres-credentials` se copia a `techstore-identity` para Keycloak.
+  independientes de `.env`. `postgres-credentials` se copia a `techstore-identity` para Keycloak,
+  y los de PostgreSQL, RabbitMQ y Redis a `techstore-apps` para los servicios.
 - Los de Keycloak (`techstore-identity`) toman de `.env` lo que esté definido (`ADMIN_*`,
   `CUSTOMER_*`, `KEYCLOAK_ADMIN*`, `KEYCLOAK_TESTS_CLIENT_SECRET`, `GOOGLE_*`) y generan el resto:
   son las identidades de demostración que usan las pruebas y la app móvil.
@@ -371,3 +374,112 @@ Lanza un pod cliente (`tls-client`) en el namespace y comprueba, entre otras cos
 | Exchange, 45 colas durables y 11 bindings                        | presentes            |
 | Usuario generado de RabbitMQ / usuario `guest`                   | entra / no existe    |
 | Redis con contraseña / sin contraseña                            | responde / rechazado |
+
+## Servicios y frontends
+
+`base/apps/services.yaml` y `base/apps/frontends.yaml` definen un Deployment, un Service y un
+PodDisruptionBudget por componente; el código y las variables son los de Compose.
+
+| Componente                                | Puertos                    | Réplicas (dev / lite) | Consume de RabbitMQ                           |
+| ----------------------------------------- | -------------------------- | --------------------- | --------------------------------------------- |
+| catalog (Go)                              | HTTPS 8080                 | 2 / 1                 | no                                            |
+| inventory (Go)                            | gRPC+TLS 50051, HTTPS 8081 | 1 / 1                 | `inventory.*`                                 |
+| order (NestJS)                            | HTTPS 3000                 | 2 / 1                 | `order.*`                                     |
+| payment (NestJS)                          | HTTPS 3000                 | 1 / 1                 | `payment.*`                                   |
+| notification (NestJS)                     | HTTPS 3000                 | 1 / 1                 | `notification.email` y una cola efímera (SSE) |
+| shell (nginx)                             | HTTPS 8443                 | 2 / 1                 | no                                            |
+| mfe-catalog, mfe-cart, mfe-orders (nginx) | HTTPS 8443                 | 1 / 1                 | no                                            |
+
+- **Configuración**: ConfigMaps generados en `base/apps/kustomization.yaml` (`services-common` y
+  uno por servicio, con los valores por defecto de `.env.example`). Llevan un sufijo con el hash
+  del contenido: al cambiar un valor, los Deployments se reinician solos. El `iss` de Keycloak
+  sale de `techstore-public` (depende de `PUBLIC_HOST`).
+- **Credenciales**: por `secretKeyRef` a los Secrets copiados de `techstore-data`. `AMQP_URL` y
+  `REDIS_URL` se componen en el pod con `$(VAR)`; no hay contraseñas en los manifiestos.
+- **Nombres**: PostgreSQL, RabbitMQ y Redis por su FQDN (`*.techstore-data.svc.cluster.local`,
+  que está en los SAN); entre servicios, por nombre corto (`catalog`, `inventory`).
+- **Probes**: `startupProbe`, `readinessProbe` y `livenessProbe` contra el `/health` HTTPS de
+  cada componente. `/health` comprueba las dependencias (base, Redis, RabbitMQ): si una cae, el
+  pod sale del Service a los 20 s y solo se reinicia si sigue fallando 2 minutos.
+- **Recursos**: requests y limits en todos los contenedores (Go 50m/48Mi–500m/128Mi, NestJS
+  100m/160Mi–500m/384Mi, nginx 10m/24Mi–200m/64Mi).
+- **Datos de demostración**: los Jobs `seed-catalog` y `seed-inventory` (los mismos comandos
+  `seed` de `make seed`, idempotentes) corren en cada despliegue; el de Inventory reintenta
+  hasta que Catalog responde.
+- **Trazas**: apagadas (sin `OTEL_EXPORTER_OTLP_ENDPOINT`) hasta desplegar Jaeger.
+
+### Endurecimiento de los pods
+
+Todos los pods de `techstore-apps` (y los de Kong y el WAF):
+
+- `runAsNonRoot` con UID numérico: 65532 (Go, distroless), 1000 (Node), 101 (nginx), 1001 (Kong);
+- `readOnlyRootFilesystem: true`; lo que necesita escribir va a volúmenes `emptyDir` con
+  límite de tamaño: `/tmp` y, en nginx, `/run` (PID) y `/var/cache/nginx`;
+- `allowPrivilegeEscalation: false`, `capabilities: drop: [ALL]` y seccomp `RuntimeDefault`;
+- sin token de ServiceAccount (`automountServiceAccountToken: false`) y sin variables de entorno
+  de otros Services (`enableServiceLinks: false`);
+- imágenes con versión fija: `techstore/<nombre>:<versión>-<commit>`, nunca `:latest`.
+
+`make k8s-test` lo comprueba sobre los pods en ejecución, no sobre los manifiestos.
+
+### Réplicas, reparto y PodDisruptionBudget
+
+- `topologySpreadConstraints` por `kubernetes.io/hostname` con `maxSkew: 1`: las réplicas se
+  reparten entre los 3 nodos. Es `ScheduleAnyway` para que, si cae un nodo, los pods se puedan
+  reprogramar en los que quedan.
+- Un PodDisruptionBudget por Deployment con `maxUnavailable: 1`: un drenaje de nodo saca como
+  mucho un pod de cada componente a la vez (con 2 réplicas siempre queda una sirviendo) y no
+  se bloquea en el overlay `lite`, donde hay una sola.
+- Despliegues con `maxSurge: 1` y `maxUnavailable: 0`: la réplica nueva tiene que estar lista
+  antes de retirar una vieja.
+
+### Consumidores de RabbitMQ con varias réplicas
+
+- **Competing consumers**: todas las réplicas de un servicio consumen de las mismas colas
+  durables (`inventory.order-created`, `order.payment-approved`, …), así que RabbitMQ entrega
+  cada mensaje a una sola. Con 3 réplicas, cada cola tiene 3 consumidores.
+- **Idempotencia**: la entrega es "al menos una vez", así que un evento puede repetirse. Cada
+  consumidor registra el `eventId` en `processed_events` dentro de la misma transacción que su
+  efecto; un duplicado no vuelve a reservar stock, cobrar ni cambiar el pedido. Notification
+  deduplica el correo en Redis (`SET NX`).
+- **Outbox**: el relay lee con `FOR UPDATE SKIP LOCKED`, de modo que dos réplicas de Order no
+  publican la misma fila a la vez.
+- **SSE**: cada réplica de Notification recibe todos los eventos en una cola efímera propia,
+  porque el cliente puede estar conectado a cualquiera.
+
+`tests/e2e/k8s-replicas.e2e.mjs` (parte de `make k8s-test`) escala Order e Inventory a 3
+réplicas, comprueba 3 consumidores por cola, lanza 12 pedidos en paralelo y cuenta en las bases:
+12 pedidos CONFIRMED, 12 reservas, 12 pagos y el stock 12 unidades menor. Después marca como no
+publicados los eventos de esos pedidos en el Outbox (se republican con el mismo `eventId`) y
+verifica que nada cambia y que las colas de mensajes muertos siguen vacías. Al final devuelve
+las réplicas a su valor.
+
+### Pruebas contra el clúster
+
+```bash
+make k8s-test                 # humo + Playwright una vez
+K8S_E2E_RUNS=3 make k8s-test  # Playwright tres veces seguidas
+```
+
+Playwright necesita Chromium una vez: `pnpm --filter @techstore/e2e exec playwright install chromium`.
+
+| Bloque     | Qué cubre                                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Estado     | Réplicas listas, reparto entre nodos, endurecimiento de los pods, imágenes con versión y PodDisruptionBudgets          |
+| Entrada    | Las 14 pruebas de `make k8s-edge-test`                                                                                 |
+| Saga       | Compra CONFIRMED, pago rechazado y límite → CANCELLED, stock por gRPC y eventos SSE                                    |
+| Réplicas   | La prueba de consumidores descrita arriba                                                                              |
+| App móvil  | Login PKCE de `techstore-mobile`, `/api/auth/me`, catálogo, compra y cancelación en vivo (cabeceras de Android)        |
+| Playwright | Registro y login en Keycloak, catálogo, compra CONFIRMED en vivo, stock insuficiente → CANCELLED, caída de cada remote |
+
+- Son las mismas pruebas de Compose con `E2E_STACK=k8s`: "apagar" un microfrontend es escalar su
+  Deployment a 0. El navegador confía solo en los certificados públicos de `edge-tls` y
+  `keycloak-tls` (por su clave pública, sin ignorar errores TLS).
+- La comprobación de métricas `client_platform` en Prometheus se omite hasta desplegar la
+  observabilidad.
+- **App móvil**: con `PUBLIC_HOST=localhost` el clúster usa los mismos puertos que Compose
+  (443 y 8180), así que el celular por USB funciona igual con `make mobile-android-reverse`,
+  sin recompilar la app. En modo LAN la app necesita `EXPO_PUBLIC_API_URL` y
+  `EXPO_PUBLIC_KEYCLOAK_ISSUER` con la IP.
+- Si un Service se crea cuando Kong ya estaba en marcha, Kong puede responder un 500 puntual
+  hasta que caduque su caché negativa de DNS (segundos). No ocurre en un despliegue desde cero.

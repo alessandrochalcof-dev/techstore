@@ -1,0 +1,816 @@
+# Servicios de aplicación (namespace techstore-apps). Mismo código y variables que en Compose
+# (infra/docker-compose.yml): configuración en ConfigMaps (kustomization.yaml), credenciales en
+# Secrets copiados de techstore-data por `make k8s-deploy`, TLS con el certificado de cert-manager.
+# Todos los pods: sin root, raíz de solo lectura, sin capacidades ni escalada de privilegios,
+# seccomp RuntimeDefault y sin token de ServiceAccount. Las migraciones corren como Jobs
+# (base/data/migrations.yaml), por eso DB_MIGRATIONS_RUN=false.
+# Catalog (Go, REST por HTTPS :8080). Sin estado: 2 réplicas en el overlay dev.
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: catalog
+spec:
+  selector:
+    app.kubernetes.io/name: catalog
+  ports:
+    - name: https
+      port: 8080
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: catalog
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      containers:
+        - name: catalog
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/catalog:0.0.0-unset
+          envFrom:
+            - configMapRef: { name: services-common }
+            - configMapRef: { name: catalog-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: redis-credentials, key: REDIS_PASSWORD }
+            # `iss` de los tokens: la URL pública de Keycloak (depende de PUBLIC_HOST).
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: KEYCLOAK_ISSUER }
+          ports:
+            - name: https
+              containerPort: 8080
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 50m, memory: 48Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: catalog-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: catalog
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog
+---
+# Inventory (Go): gRPC con TLS en :50051 y HTTPS :8081 para /health y /metrics. Consume
+# inventory.order-created, inventory.payment-approved e inventory.payment-failed; al escalar,
+# las réplicas compiten por los mensajes de esas colas (cada mensaje lo recibe una sola).
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: inventory
+spec:
+  selector:
+    app.kubernetes.io/name: inventory
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
+    - name: https
+      port: 8081
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: inventory
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inventory
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: inventory
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      containers:
+        - name: inventory
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/inventory:0.0.0-unset
+          envFrom:
+            - configMapRef: { name: services-common }
+            - configMapRef: { name: inventory-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_USER }
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
+            # Solo amqps (5671); el certificado se valida con la CA y el nombre del Service.
+            - name: AMQP_URL
+              value: amqps://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq.techstore-data.svc.cluster.local:5671
+            # `iss` de los tokens: la URL pública de Keycloak (depende de PUBLIC_HOST).
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: KEYCLOAK_ISSUER }
+          ports:
+            - name: grpc
+              containerPort: 50051
+            - name: https
+              containerPort: 8081
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 50m, memory: 48Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: inventory-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: inventory
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inventory
+---
+# Order (NestJS, HTTPS :3000). Sin estado: 2 réplicas en el overlay dev. El relay del Outbox
+# usa FOR UPDATE SKIP LOCKED y los consumidores deduplican por eventId (processed_events).
+apiVersion: v1
+kind: Service
+metadata:
+  name: order
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: order
+spec:
+  selector:
+    app.kubernetes.io/name: order
+  ports:
+    - name: https
+      port: 3000
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: order
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: order
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      containers:
+        - name: order
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/order:0.0.0-unset
+          envFrom:
+            - configMapRef: { name: services-common }
+            - configMapRef: { name: order-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_USER }
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
+            # Solo amqps (5671); el certificado se valida con la CA y el nombre del Service.
+            - name: AMQP_URL
+              value: amqps://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq.techstore-data.svc.cluster.local:5671
+            # `iss` de los tokens: la URL pública de Keycloak (depende de PUBLIC_HOST).
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: KEYCLOAK_ISSUER }
+          ports:
+            - name: https
+              containerPort: 3000
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 160Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tls
+          secret:
+            secretName: order-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order
+---
+# Payment (NestJS, HTTPS :3000): no publica API, solo consume y publica eventos.
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: payment
+spec:
+  selector:
+    app.kubernetes.io/name: payment
+  ports:
+    - name: https
+      port: 3000
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: payment
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payment
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: payment
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: payment
+      containers:
+        - name: payment
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/payment:0.0.0-unset
+          envFrom:
+            - configMapRef: { name: services-common }
+            - configMapRef: { name: payment-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_USER }
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
+            # Solo amqps (5671); el certificado se valida con la CA y el nombre del Service.
+            - name: AMQP_URL
+              value: amqps://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq.techstore-data.svc.cluster.local:5671
+          ports:
+            - name: https
+              containerPort: 3000
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 160Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tls
+          secret:
+            secretName: payment-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payment
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payment
+---
+# Notification (NestJS, HTTPS :3000): SSE y correo simulado. Cada réplica recibe todos los
+# eventos en una cola efímera propia (los clientes SSE pueden estar en cualquiera) y el correo
+# se deduplica en Redis (SET NX por eventId).
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: notification
+spec:
+  selector:
+    app.kubernetes.io/name: notification
+  ports:
+    - name: https
+      port: 3000
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: notification
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notification
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: notification
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
+      containers:
+        - name: notification
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/notification:0.0.0-unset
+          envFrom:
+            - configMapRef: { name: services-common }
+            - configMapRef: { name: notification-config }
+          env:
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_USER }
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
+            # Solo amqps (5671); el certificado se valida con la CA y el nombre del Service.
+            - name: AMQP_URL
+              value: amqps://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq.techstore-data.svc.cluster.local:5671
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: redis-credentials, key: REDIS_PASSWORD }
+            - name: REDIS_URL
+              value: redis://:$(REDIS_PASSWORD)@redis.techstore-data.svc.cluster.local:6379
+            # `iss` de los tokens: la URL pública de Keycloak (depende de PUBLIC_HOST).
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: KEYCLOAK_ISSUER }
+          ports:
+            - name: https
+              containerPort: 3000
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 160Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tls
+          secret:
+            secretName: notification-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: notification
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notification
+---
+# Datos de demostración (idempotentes): 30 productos y su stock, como `make seed` en Compose.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-catalog
+  namespace: techstore-apps
+  labels:
+    techstore.dev/component: seed
+    techstore.dev/run-on-deploy: 'true'
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: seed-catalog
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: techstore
+        techstore.dev/component: seed
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/catalog:0.0.0-unset
+          args: [seed]
+          envFrom:
+            - configMapRef: { name: services-common }
+            - configMapRef: { name: catalog-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: redis-credentials, key: REDIS_PASSWORD }
+            # `iss` de los tokens: la URL pública de Keycloak (depende de PUBLIC_HOST).
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: KEYCLOAK_ISSUER }
+          resources:
+            requests: { cpu: 50m, memory: 48Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: catalog-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+---
+# El stock se crea a partir del catálogo: reintenta hasta que Catalog responda y tenga productos.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-inventory
+  namespace: techstore-apps
+  labels:
+    techstore.dev/component: seed
+    techstore.dev/run-on-deploy: 'true'
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: seed-inventory
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: techstore
+        techstore.dev/component: seed
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/inventory:0.0.0-unset
+          args: [seed]
+          envFrom:
+            - configMapRef: { name: services-common }
+            - configMapRef: { name: inventory-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_USER }
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
+            # Solo amqps (5671); el certificado se valida con la CA y el nombre del Service.
+            - name: AMQP_URL
+              value: amqps://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq.techstore-data.svc.cluster.local:5671
+            # `iss` de los tokens: la URL pública de Keycloak (depende de PUBLIC_HOST).
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: KEYCLOAK_ISSUER }
+          resources:
+            requests: { cpu: 50m, memory: 48Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: inventory-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }

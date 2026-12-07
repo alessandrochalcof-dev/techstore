@@ -9,7 +9,8 @@ labels:
   - pairs:
       techstore.dev/overlay: dev
 
-# Dos réplicas de los componentes sin estado de la entrada, repartidas entre nodos.
+# Dos réplicas de los componentes sin estado (WAF, Kong, Catalog, Order y Shell), repartidas
+# entre nodos con topologySpreadConstraints.
 patches:
   - target:
       kind: Deployment
@@ -22,6 +23,30 @@ patches:
   - target:
       kind: Deployment
       name: kong
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: catalog
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: order
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: shell
       namespace: techstore-apps
     patch: |-
       - op: replace

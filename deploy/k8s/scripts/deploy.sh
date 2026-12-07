@@ -149,6 +149,13 @@ ensure_secrets() {
     render "$tpl/redis-credentials.yaml.tpl" REDIS_PASSWORD | k apply -f - >/dev/null
     log "Secret redis-credentials: generado"
   fi
+
+  # Los servicios (techstore-apps) usan las mismas credenciales de la capa de datos.
+  local name
+  for name in postgres-credentials rabbitmq-credentials redis-credentials; do
+    mirror_secret "$DATA_NS" "$name" techstore-apps
+  done
+  log "credenciales de datos copiadas a techstore-apps"
 }
 
 # --- Manifiestos: overlay + tag de las imágenes --------------------------------------------
@@ -231,8 +238,20 @@ wait_ready() {
   log "esperando al Job kong-config (clave pública del realm → configuración de Kong)"
   k -n techstore-apps wait --for=condition=complete job/kong-config --timeout=300s >/dev/null ||
     die "kong-config no terminó: kubectl -n techstore-apps logs job/kong-config --all-containers"
-  log "esperando a Kong y al WAF"
-  k -n techstore-apps rollout status deployment/kong --timeout=300s >/dev/null
+  # Orden de dependencias: Catalog e Inventory, luego los que los llaman, y al final la entrada.
+  local name
+  for name in catalog inventory payment notification order; do
+    log "esperando a $name"
+    k -n techstore-apps rollout status "deployment/$name" --timeout=300s >/dev/null ||
+      { k -n techstore-apps get pods; die "$name no quedó listo: kubectl -n techstore-apps logs deployment/$name"; }
+  done
+  log "esperando a los datos de demostración (productos y stock)"
+  k -n techstore-apps wait --for=condition=complete job -l techstore.dev/component=seed --timeout=300s >/dev/null ||
+    die "el seed no terminó: kubectl -n techstore-apps logs job/seed-catalog (o job/seed-inventory)"
+  log "esperando a los frontends, a Kong y al WAF"
+  for name in shell mfe-catalog mfe-cart mfe-orders kong; do
+    k -n techstore-apps rollout status "deployment/$name" --timeout=300s >/dev/null
+  done
   k -n techstore-edge rollout status deployment/waf --timeout=300s >/dev/null
   local ns
   for ns in techstore-data techstore-identity techstore-apps techstore-edge; do
@@ -247,4 +266,4 @@ ensure_secrets
 apply_manifests
 wait_ready
 log "listo: $K8S_PUBLIC_URL · Keycloak: $K8S_KEYCLOAK_URL"
-log "comprobaciones: make k8s-data-test y make k8s-edge-test"
+log "comprobaciones: make k8s-test (humo y Playwright), make k8s-data-test y make k8s-edge-test"

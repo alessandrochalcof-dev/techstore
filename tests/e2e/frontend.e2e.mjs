@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { launchBrowser } from './browser.mjs';
 import { loginInBrowser, registerInBrowser } from './keycloak.mjs';
-import { compose, waitHealthy } from './stack.mjs';
+import { startService, stopService, waitHealthy } from './stack.mjs';
 
 const SHELL = process.env.E2E_SHELL_URL ?? 'https://localhost';
 const REMOTE = process.env.E2E_MFE_CATALOG_URL ?? 'https://localhost/mfe/catalog';
@@ -23,7 +23,7 @@ describe('Frontend: Shell + mfe-catalog', () => {
 
   after(async () => {
     await browser?.close();
-    compose('start', 'mfe-catalog');
+    startService('mfe-catalog');
     await waitHealthy(REMOTE, true);
   });
 
@@ -72,7 +72,7 @@ describe('Frontend: Shell + mfe-catalog', () => {
   });
 
   it('si mfe-cart se apaga, el catálogo sigue y avisa de que el carrito no está disponible', async () => {
-    compose('stop', 'mfe-cart');
+    stopService('mfe-cart');
     try {
       await waitHealthy(CART, false);
       const fresh = await browser.newPage();
@@ -82,13 +82,13 @@ describe('Frontend: Shell + mfe-catalog', () => {
       assert.equal(await fresh.getByTestId('cart-count').count(), 0);
       await fresh.close();
     } finally {
-      compose('start', 'mfe-cart');
+      startService('mfe-cart');
       await waitHealthy(CART, true);
     }
   });
 
   it('si mfe-catalog se apaga, el Shell sigue funcionando y muestra el fallback', async () => {
-    compose('stop', 'mfe-catalog');
+    stopService('mfe-catalog');
     await waitHealthy(REMOTE, false);
 
     const fresh = await browser.newPage();
