@@ -154,6 +154,9 @@ grafana:
       label: grafana_dashboard
       labelValue: '1'
       folder: /tmp/dashboards
+      # El chart busca por defecto en todos los namespaces (ALL), lo que exige un ClusterRole.
+      # Con el Role de namespace eso da 403 y el sidecar no carga nada: se limita a `monitoring`.
+      searchNamespace: monitoring
     resources:
       requests: { cpu: 10m, memory: 64Mi }
       limits: { cpu: 100m, memory: 128Mi }
