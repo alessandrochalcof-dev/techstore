@@ -35,7 +35,7 @@ metadata:
   name: rabbitmq
   namespace: techstore-data
   annotations:
-    ignore-check.kube-linter.io/no-read-only-root-fs: "RabbitMQ escribe su configuración y la cookie de Erlang fuera del volumen de datos"
+    ignore-check.kube-linter.io/no-read-only-root-fs: 'RabbitMQ escribe su configuración y la cookie de Erlang fuera del volumen de datos'
 spec:
   serviceName: rabbitmq-headless
   replicas: 1

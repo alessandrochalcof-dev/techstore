@@ -112,7 +112,7 @@ HELM_PODS = {"prometheus", "alertmanager", "grafana", "kube-state-metrics", "kub
 def helm_note(component):
     if component not in HELM_PODS:
         return ""
-    return '  annotations:\n    ignore-check.kube-linter.io/dangling-networkpolicy: "los pods los crea el chart kube-prometheus-stack"\n'
+    return '  annotations:\n    ignore-check.kube-linter.io/dangling-networkpolicy: los pods los crea el chart kube-prometheus-stack\n'
 
 
 def render(flows, suffix, header):

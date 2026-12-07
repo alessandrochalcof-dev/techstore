@@ -59,7 +59,7 @@ metadata:
   name: keycloak
   namespace: techstore-identity
   annotations:
-    ignore-check.kube-linter.io/no-read-only-root-fs: "Keycloak (Quarkus) compila y escribe su configuración en /opt/keycloak al arrancar"
+    ignore-check.kube-linter.io/no-read-only-root-fs: 'Keycloak (Quarkus) compila y escribe su configuración en /opt/keycloak al arrancar'
 spec:
   # Una réplica con caché local: dos instancias necesitarían la caché distribuida de Infinispan.
   replicas: 1
