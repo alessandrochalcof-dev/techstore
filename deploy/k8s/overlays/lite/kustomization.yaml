@@ -9,3 +9,6 @@ resources:
 labels:
   - pairs:
       techstore.dev/overlay: lite
+
+# La observabilidad es opcional aquí: `K8S_OBSERVABILITY=true make k8s-deploy` añade el
+# componente ../../components/observability e instala kube-prometheus-stack.

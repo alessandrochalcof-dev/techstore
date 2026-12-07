@@ -5,6 +5,10 @@ kind: Kustomization
 resources:
   - ../../base
 
+# Prometheus, Alertmanager y Grafana (kube-prometheus-stack) con todo lo de TechStore.
+components:
+  - ../../components/observability
+
 labels:
   - pairs:
       techstore.dev/overlay: dev

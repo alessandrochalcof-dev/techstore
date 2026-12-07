@@ -1,0 +1,56 @@
+# Observabilidad de TechStore sobre kube-prometheus-stack (que instala `make k8s-deploy` con
+# Helm): exporters, alert-logger, ServiceMonitors, alertas y dashboards. Es un componente de
+# Kustomize: el overlay `dev` lo incluye siempre y `lite` solo con K8S_OBSERVABILITY=true.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - certificates.yaml
+  - exporters.yaml
+  - servicemonitors.yaml
+  - rules-kubernetes.yaml
+
+patches:
+  - path: waf-patch.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+configMapGenerator:
+  # TLS de los exporters basados en exporter-toolkit: el mismo fichero de Compose.
+  - name: exporter-web-config
+    namespace: techstore-data
+    files:
+      - web-config.yml=../../../../infra/observability/exporters/web-config.yml
+  - name: exporter-web-config
+    namespace: techstore-edge
+    files:
+      - web-config.yml=../../../../infra/observability/exporters/web-config.yml
+  - name: waf-log-exporter-script
+    namespace: techstore-edge
+    files:
+      - waf-log-exporter.mjs=../../../../infra/observability/waf-log-exporter.mjs
+  - name: alert-logger-script
+    namespace: monitoring
+    files:
+      - alert-logger.mjs=../../../../infra/observability/alert-logger.mjs
+  # Dashboards de Grafana: los cinco de Compose, sin copiarlos, y el de Kubernetes. El sidecar
+  # de Grafana carga todo ConfigMap con la etiqueta grafana_dashboard.
+  - name: grafana-dashboards-techstore
+    namespace: monitoring
+    options:
+      labels:
+        grafana_dashboard: '1'
+    files:
+      - ../../../../infra/observability/grafana/dashboards/techstore.json
+      - ../../../../infra/observability/grafana/dashboards/techstore-red.json
+      - ../../../../infra/observability/grafana/dashboards/techstore-negocio.json
+      - ../../../../infra/observability/grafana/dashboards/techstore-infra.json
+      - ../../../../infra/observability/grafana/dashboards/techstore-seguridad.json
+  - name: grafana-dashboards-kubernetes
+    namespace: monitoring
+    options:
+      labels:
+        grafana_dashboard: '1'
+    files:
+      - dashboards/techstore-kubernetes.json

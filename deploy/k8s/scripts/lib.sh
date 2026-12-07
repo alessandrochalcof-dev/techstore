@@ -57,6 +57,10 @@ require_cluster() { cluster_exists || die "no existe el clúster '$CLUSTER': eje
 cluster_nodes() { k3d node list -o json | tr -d ' \n' | grep -oE "\"name\":\"k3d-$CLUSTER-(server|agent)-[0-9]+\"" | cut -d'"' -f4; }
 
 CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.3}"
+# kube-prometheus-stack (Prometheus, Alertmanager y Grafana): versión del chart fijada.
+KPS_CHART_VERSION="${KPS_CHART_VERSION:-94.5.0}"
+# Observabilidad: siempre en el overlay dev; en lite, solo con K8S_OBSERVABILITY=true.
+if [[ "$OVERLAY" == dev ]]; then OBSERVABILITY=true; else OBSERVABILITY="${K8S_OBSERVABILITY:-false}"; fi
 DATA_NS=techstore-data
 TECHSTORE_NAMESPACES=(techstore-edge techstore-apps techstore-data techstore-identity monitoring)
 

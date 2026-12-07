@@ -1,0 +1,50 @@
+# Con observabilidad, cada pod del WAF envía sus códigos de estado a waf-log-exporter y lleva
+# nginx-prometheus-exporter como sidecar (lee el stub_status de su propia réplica por HTTPS).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: waf
+  namespace: techstore-edge
+spec:
+  template:
+    spec:
+      containers:
+        - name: waf
+          env:
+            - name: WAF_STATUS_ACCESS_LOG
+              value: syslog:server=waf-log-exporter.techstore-edge.svc.cluster.local:5514,tag=waf,nohostname techstore_status
+        - name: waf-exporter
+          image: nginx/nginx-prometheus-exporter:1.4.2
+          args:
+            - --nginx.scrape-uri=https://localhost:8444/stub_status
+            - --nginx.ssl-ca-cert=/etc/techstore/tls/ca.crt
+            - --web.config.file=/etc/techstore/web/web-config.yml
+          ports:
+            - name: metrics
+              containerPort: 9113
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 48Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: web-config, mountPath: /etc/techstore/web, readOnly: true }
+      volumes:
+        - name: web-config
+          configMap:
+            name: exporter-web-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: waf
+  namespace: techstore-edge
+spec:
+  ports:
+    - name: metrics
+      port: 9113
+      targetPort: metrics

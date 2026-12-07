@@ -24,17 +24,20 @@ detiene y dice qué contenedor lo usa.
 
 ## Comandos
 
-| Comando                | Qué hace                                                                                                                                                                                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make k8s-up`          | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca.                                                                                                    |
-| `make k8s-build`       | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                                                                                                                               |
-| `make k8s-deploy`      | Instala cert-manager, ajusta Traefik, genera los Secrets que falten y aplica el overlay con el tag del último build y las URLs de `PUBLIC_HOST`. Espera, en orden, a datos, migraciones, Keycloak, servicios, seed, frontends, Kong y WAF. Idempotente. |
-| `make k8s-test`        | Pruebas de humo (pods, entrada, saga, réplicas de Order e Inventory, app móvil) y E2E de Playwright contra el clúster. `K8S_E2E_RUNS=3` repite Playwright tres veces.                                                                                   |
-| `make k8s-data-test`   | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                                                                                                            |
-| `make k8s-edge-test`   | Comprueba la entrada desde este equipo: redirección a HTTPS, cabeceras, login PKCE, `iss`, 401 y 403.                                                                                                                                                   |
-| `make k8s-status`      | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                                                                                                                       |
-| `make k8s-netpol-test` | Comprueba que el CNI aplica NetworkPolicies.                                                                                                                                                                                                            |
-| `make k8s-down`        | Elimina el clúster y sus volúmenes.                                                                                                                                                                                                                     |
+| Comando                                    | Qué hace                                                                                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make k8s-up`                              | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca.                                                                                                    |
+| `make k8s-build`                           | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                                                                                                                               |
+| `make k8s-deploy`                          | Instala cert-manager, ajusta Traefik, genera los Secrets que falten y aplica el overlay con el tag del último build y las URLs de `PUBLIC_HOST`. Espera, en orden, a datos, migraciones, Keycloak, servicios, seed, frontends, Kong y WAF. Idempotente. |
+| `make k8s-test`                            | Pruebas de humo (pods, entrada, saga, réplicas de Order e Inventory, app móvil) y E2E de Playwright contra el clúster. `K8S_E2E_RUNS=3` repite Playwright tres veces.                                                                                   |
+| `make k8s-data-test`                       | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                                                                                                            |
+| `make k8s-edge-test`                       | Comprueba la entrada desde este equipo: redirección a HTTPS, cabeceras, login PKCE, `iss`, 401 y 403.                                                                                                                                                   |
+| `make k8s-monitor-test`                    | Observabilidad: targets en `up`, scrapes HTTPS con la CA, reglas, dashboards con datos tras una compra y `/metrics` cerrado desde fuera.                                                                                                                |
+| `make k8s-alert-test`                      | Escala Payment a 0 y espera `ServiceDown` en Prometheus y en alert-logger (unos 2 minutos).                                                                                                                                                             |
+| `make k8s-grafana` / `make k8s-prometheus` | Abre Grafana (`localhost:3300`) o Prometheus (`localhost:9090`) con un port-forward.                                                                                                                                                                    |
+| `make k8s-status`                          | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                                                                                                                       |
+| `make k8s-netpol-test`                     | Comprueba que el CNI aplica NetworkPolicies.                                                                                                                                                                                                            |
+| `make k8s-down`                            | Elimina el clúster y sus volúmenes.                                                                                                                                                                                                                     |
 
 Variables (en `.env` o en la línea de comandos):
 
@@ -97,7 +100,8 @@ deploy/k8s/
   base/identity/        Keycloak, su certificado y su Ingress
   base/apps/            Kong, Job kong-config, servicios, frontends, seed, ConfigMaps y certificados
   base/edge/            WAF, Ingress, certificado público y transporte TLS de Traefik
-  platform/             cert-manager (valores y ClusterIssuer) y ajustes de Traefik
+  components/observability/  exporters, alert-logger, ServiceMonitors, alertas y dashboards
+  platform/             cert-manager, ajustes de Traefik y valores de kube-prometheus-stack
   secrets/              plantillas de los Secrets (sin valores)
   overlays/dev/         réplicas y observabilidad completas
   overlays/lite/        réplicas en 1, sin kube-prometheus-stack, Jaeger ni cAdvisor
@@ -483,3 +487,78 @@ Playwright necesita Chromium una vez: `pnpm --filter @techstore/e2e exec playwri
   `EXPO_PUBLIC_KEYCLOAK_ISSUER` con la IP.
 - Si un Service se crea cuando Kong ya estaba en marcha, Kong puede responder un 500 puntual
   hasta que caduque su caché negativa de DNS (segundos). No ocurre en un despliegue desde cero.
+
+## Observabilidad (Prometheus, Alertmanager y Grafana)
+
+`make k8s-deploy` instala **kube-prometheus-stack** con Helm en `monitoring` (chart fijado en
+`KPS_CHART_VERSION`, hoy 94.5.0; valores en `deploy/k8s/platform/kube-prometheus-stack-values.yaml`)
+y aplica el componente `deploy/k8s/components/observability`.
+
+- **Bajo consumo**: una réplica de cada pieza, retención de 6 h (1 GB como máximo) en un
+  `emptyDir`, scrape cada 15 s, sin las reglas genéricas del chart y sin scrapes del plano de
+  control (en k3s es un solo proceso). En total, alrededor de 1,1 GiB de RAM.
+- **Overlay `lite`**: no la despliega. `K8S_OBSERVABILITY=true make k8s-deploy` la añade.
+
+### Qué se scrapea
+
+| Job                           | Origen                                                     | Transporte                 |
+| ----------------------------- | ---------------------------------------------------------- | -------------------------- |
+| `services`                    | catalog, inventory, order, payment, notification           | HTTPS, CA de TechStore     |
+| `kong`                        | Status API de Kong (8100)                                  | HTTPS, CA de TechStore     |
+| `rabbitmq`, `rabbitmq-queues` | plugin `rabbitmq_prometheus` (15691)                       | HTTPS, CA de TechStore     |
+| `postgres`, `redis`           | postgres-exporter y redis-exporter (`techstore-data`)      | HTTPS, CA de TechStore     |
+| `waf`                         | nginx-prometheus-exporter, sidecar de cada réplica del WAF | HTTPS, CA de TechStore     |
+| `waf-responses`               | waf-log-exporter (códigos de estado por syslog)            | HTTPS, CA de TechStore     |
+| `kubelet`                     | kubelet y cAdvisor de los 3 nodos (CPU y memoria por pod)  | HTTPS, CA del clúster      |
+| `keycloak`                    | interfaz de gestión (9000)                                 | HTTP dentro del clúster    |
+| `node-exporter`               | los 3 nodos                                                | HTTP dentro del clúster    |
+| `kube-state-metrics`, `kps-*` | estado de los objetos y el propio stack                    | HTTP(S) dentro del clúster |
+
+- Cada ServiceMonitor HTTPS valida el certificado con `tlsConfig.ca` (ConfigMap `techstore-ca`
+  de su namespace) y `serverName`. **No hay `insecureSkipVerify` en ningún scrape**: el del
+  kubelet, que el chart trae activado, se cambió por la CA del clúster (`kube-root-ca.crt`).
+- Los servicios conservan el job `services` y la etiqueta `service` de Compose, así que las
+  reglas y los dashboards son los mismos ficheros, sin copia.
+- En HTTP quedan Keycloak (como en Compose, decisión 103) y los componentes del propio chart;
+  nada de eso sale del clúster.
+
+### Alertas
+
+- Las reglas de Compose (`infra/prometheus/rules/alerts.yml` y `recording.yml`) se convierten en
+  `PrometheusRule` en cada despliegue: el contenido del fichero pasa a ser el `spec`.
+- `rules-kubernetes.yaml` añade `PodCrashLooping`, `NodeNotReady`, `DeploymentReplicasMismatch`
+  y `HPAMaxedOut` (métricas de kube-state-metrics).
+- Alertmanager enruta todo al webhook de **alert-logger** (`https://alert-logger:8443/alerts`,
+  validado con la CA), que registra cada alerta en JSON:
+  `kubectl -n monitoring logs deployment/alert-logger`.
+
+### Dashboards
+
+Grafana carga con su sidecar los ConfigMaps etiquetados `grafana_dashboard`: los cinco de
+`infra/observability/grafana/dashboards` y `TechStore · Kubernetes` (nodos, pods, réplicas y
+HPA). Los dos paneles de contenedores del dashboard de infraestructura dependen de nombres de
+Docker Compose y aquí quedan vacíos; su equivalente está en el de Kubernetes.
+
+```bash
+make k8s-grafana   # http://localhost:3300
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+```
+
+### /metrics no sale del clúster
+
+Prometheus, Alertmanager y Grafana son Services `ClusterIP` sin Ingress: solo se llega con
+`kubectl port-forward` (a 127.0.0.1). El WAF sigue respondiendo 404 a cualquier ruta `/metrics`.
+
+### Comprobación
+
+| Prueba                 | Resultado esperado                                                   |
+| ---------------------- | -------------------------------------------------------------------- |
+| Targets                | 33 en `up`, 16 jobs, los 5 servicios y los 3 nodos                   |
+| TLS                    | ningún `insecure_skip_verify`; todo job HTTPS con CA                 |
+| Reglas                 | las de TechStore y las 4 de Kubernetes, todas en estado `ok`         |
+| Dashboards             | los 6 cargados; tras una compra, todas sus consultas devuelven datos |
+| `/metrics` desde fuera | 404 (o el `index.html` del Shell), nunca métricas                    |
+| `make k8s-alert-test`  | `ServiceDown` de Payment en `firing` y registrada por alert-logger   |
+
+Pendiente: las trazas (Jaeger) y la comprobación de `client_platform` de las pruebas móviles
+siguen desactivadas en el clúster.

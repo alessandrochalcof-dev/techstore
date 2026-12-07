@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test k8s-monitor-test k8s-alert-test k8s-grafana k8s-prometheus
 
 .env:
 	cp .env.example .env
@@ -148,3 +148,20 @@ k8s-data-test:
 # token y 403 del WAF ante SQLi/XSS.
 k8s-edge-test:
 	bash deploy/k8s/scripts/edge-check.sh
+
+# Observabilidad: todos los targets en up, scrapes HTTPS con la CA, reglas, dashboards con datos
+# tras una compra y /metrics cerrado desde fuera.
+k8s-monitor-test:
+	bash deploy/k8s/scripts/monitor-check.sh
+
+# Escala Payment a 0 y espera ServiceDown en Prometheus y en alert-logger (unos 2 minutos).
+k8s-alert-test:
+	bash deploy/k8s/scripts/monitor-check.sh alert
+
+# Grafana y Prometheus no se publican: se abren con un port-forward a 127.0.0.1 (Ctrl+C lo cierra).
+k8s-grafana:
+	@echo "Grafana en http://localhost:$(or $(GRAFANA_PORT),3300) (usuario y contraseña: Secret grafana-admin, ver docs/kubernetes.md)"
+	kubectl --context k3d-$(or $(K8S_CLUSTER),techstore) -n monitoring port-forward svc/kps-grafana $(or $(GRAFANA_PORT),3300):80
+
+k8s-prometheus:
+	kubectl --context k3d-$(or $(K8S_CLUSTER),techstore) -n monitoring port-forward svc/kps-prometheus $(or $(PROMETHEUS_PORT),9090):9090

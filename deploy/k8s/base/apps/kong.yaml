@@ -14,6 +14,8 @@ kind: Service
 metadata:
   name: kong
   namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: kong
 spec:
   selector:
     app.kubernetes.io/name: kong

@@ -3,6 +3,8 @@ kind: Service
 metadata:
   name: rabbitmq
   namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: rabbitmq
 spec:
   selector:
     app.kubernetes.io/name: rabbitmq

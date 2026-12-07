@@ -3,6 +3,8 @@ kind: Service
 metadata:
   name: keycloak
   namespace: techstore-identity
+  labels:
+    app.kubernetes.io/name: keycloak
   annotations:
     # Traefik reencripta hacia Keycloak validando su certificado con la CA (ServersTransport).
     traefik.ingress.kubernetes.io/service.serversscheme: https

@@ -158,6 +158,49 @@ ensure_secrets() {
   log "credenciales de datos copiadas a techstore-apps"
 }
 
+# --- Observabilidad: kube-prometheus-stack (Helm) y reglas de alerta de Compose ------------
+install_monitoring() {
+  if secret_exists monitoring grafana-admin; then
+    log "Secret grafana-admin: se conserva"
+  else
+    local GRAFANA_ADMIN_USER="${GRAFANA_ADMIN_USER:-admin}"
+    local GRAFANA_ADMIN_PASSWORD="${GRAFANA_ADMIN_PASSWORD:-$(random_secret)}"
+    render deploy/k8s/secrets/grafana-admin.yaml.tpl GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD | k apply -f - >/dev/null
+    log "Secret grafana-admin: generado"
+  fi
+  # Un despliegue interrumpido deja el release bloqueado en pending-*: se retira y se reinstala
+  # (no guarda datos: las métricas viven 6 h en un emptyDir).
+  if helm status kps --kube-context "$CTX" --namespace monitoring -o json 2>/dev/null | grep -q '"status":"pending-'; then
+    log "release kps a medias (pending): se desinstala antes de reinstalar"
+    helm uninstall kps --kube-context "$CTX" --namespace monitoring --wait >/dev/null
+  fi
+  log "kube-prometheus-stack $KPS_CHART_VERSION (Helm): Prometheus, Alertmanager y Grafana"
+  helm upgrade --install kps oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
+    --kube-context "$CTX" --namespace monitoring --version "$KPS_CHART_VERSION" \
+    -f deploy/k8s/platform/kube-prometheus-stack-values.yaml --wait --timeout 10m >/dev/null
+}
+
+# Las reglas de Compose (infra/prometheus/rules/*.yml) pasan a ser PrometheusRule tal cual: el
+# contenido de cada fichero (`groups:`) es el `spec` del recurso. Una sola fuente para los dos.
+render_prometheus_rules() { # render_prometheus_rules <fichero de salida>
+  local file name
+  : >"$1"
+  for file in infra/prometheus/rules/*.yml; do
+    name="$(basename "$file" .yml)"
+    {
+      echo "---"
+      echo "# Generado desde $file por deploy.sh."
+      echo "apiVersion: monitoring.coreos.com/v1"
+      echo "kind: PrometheusRule"
+      echo "metadata:"
+      echo "  name: techstore-$name"
+      echo "  namespace: monitoring"
+      echo "spec:"
+      sed 's/^/  /' "$file"
+    } >>"$1"
+  done
+}
+
 # --- Manifiestos: overlay + tag de las imágenes --------------------------------------------
 apply_manifests() {
   local dir=deploy/k8s/.build/deploy name ns
@@ -168,6 +211,14 @@ apply_manifests() {
     echo "kind: Kustomization"
     echo "resources:"
     echo "  - ../../overlays/$OVERLAY"
+    if [[ "$OBSERVABILITY" == true ]]; then
+      echo "  - prometheus-rules.yaml"
+      # En dev el overlay ya lo incluye; en lite se añade aquí.
+      if [[ "$OVERLAY" != dev ]]; then
+        echo "components:"
+        echo "  - ../../components/observability"
+      fi
+    fi
     echo "images:"
     for name in "${IMAGES[@]}"; do
       echo "  - name: techstore/$name"
@@ -197,6 +248,7 @@ apply_manifests() {
       echo "        value: $PUBLIC_HOST"
     fi
   } >"$dir/kustomization.yaml"
+  if [[ "$OBSERVABILITY" == true ]]; then render_prometheus_rules "$dir/prometheus-rules.yaml"; fi
 
   # Un Job terminado no admite cambios: se recrean en cada despliegue (son idempotentes).
   for ns in "${TECHSTORE_NAMESPACES[@]}"; do
@@ -253,8 +305,15 @@ wait_ready() {
     k -n techstore-apps rollout status "deployment/$name" --timeout=300s >/dev/null
   done
   k -n techstore-edge rollout status deployment/waf --timeout=300s >/dev/null
+  if [[ "$OBSERVABILITY" == true ]]; then
+    log "esperando a los exporters, alert-logger, Prometheus, Alertmanager y Grafana"
+    k -n "$DATA_NS" rollout status deployment/postgres-exporter deployment/redis-exporter --timeout=180s >/dev/null
+    k -n techstore-edge rollout status deployment/waf-log-exporter --timeout=180s >/dev/null
+    k -n monitoring rollout status deployment/alert-logger deployment/kps-grafana --timeout=300s >/dev/null
+    k -n monitoring rollout status statefulset/prometheus-kps-prometheus statefulset/alertmanager-kps-alertmanager --timeout=300s >/dev/null
+  fi
   local ns
-  for ns in techstore-data techstore-identity techstore-apps techstore-edge; do
+  for ns in techstore-data techstore-identity techstore-apps techstore-edge monitoring; do
     k -n "$ns" get pods --no-headers | sed "s/^/  $ns  /"
   done
 }
@@ -263,6 +322,7 @@ install_cert_manager
 configure_traefik
 apply_namespaces_and_ca
 ensure_secrets
+if [[ "$OBSERVABILITY" == true ]]; then install_monitoring; else log "observabilidad desactivada (overlay $OVERLAY; K8S_OBSERVABILITY=true la activa)"; fi
 apply_manifests
 wait_ready
 log "listo: $K8S_PUBLIC_URL · Keycloak: $K8S_KEYCLOAK_URL"

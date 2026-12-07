@@ -1,0 +1,160 @@
+# Valores de kube-prometheus-stack (Helm) para un clúster local de 3 nodos: una réplica de cada
+# componente, retención corta, sin volúmenes y solo los scrapes que k3s puede servir.
+# La versión del chart la fija deploy/k8s/scripts/lib.sh (KPS_CHART_VERSION).
+fullnameOverride: kps
+
+# Las alertas son las de TechStore (PrometheusRule propios): las genéricas del chart se omiten
+# para no llenar alert-logger con avisos que no aplican a k3s.
+defaultRules:
+  create: false
+
+# k3s ejecuta el plano de control en un único proceso: estos componentes no exponen métricas
+# por separado. El API server se omite por volumen (miles de series que no usa ningún panel).
+kubeApiServer: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+kubeEtcd: { enabled: false }
+coreDns: { enabled: false }
+
+# Kubelet y cAdvisor (CPU, memoria y red por pod) por HTTPS, validando el certificado del
+# kubelet con la CA del clúster. El chart trae insecureSkipVerify: true; aquí está prohibido.
+kubelet:
+  serviceMonitor:
+    probes: false
+    tlsConfig:
+      insecureSkipVerify: false
+      ca:
+        configMap:
+          name: kube-root-ca.crt
+          key: ca.crt
+    cAdvisorMetricRelabelings:
+      # Solo lo que usan los paneles: CPU, memoria y red por contenedor.
+      - sourceLabels: [__name__]
+        regex: container_(cpu_usage_seconds_total|memory_working_set_bytes|network_(receive|transmit)_bytes_total|cpu_cfs_throttled_periods_total|cpu_cfs_periods_total)
+        action: keep
+      - sourceLabels: [__name__, image]
+        regex: container_(cpu|memory).*;
+        action: drop
+
+nodeExporter:
+  enabled: true
+prometheus-node-exporter:
+  # En Docker Desktop la raíz del nodo no es un montaje compartido.
+  hostRootFsMount:
+    enabled: false
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 200m, memory: 64Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { cpu: 200m, memory: 128Mi }
+
+prometheusOperator:
+  # El certificado del webhook de admisión lo emite cert-manager (sin Jobs de parcheo).
+  admissionWebhooks:
+    certManager:
+      enabled: true
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 192Mi }
+
+prometheus:
+  prometheusSpec:
+    replicas: 1
+    retention: 6h
+    retentionSize: 1GB
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # ServiceMonitors y PrometheusRules de cualquier namespace, sin exigir la etiqueta del release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { cpu: '1', memory: 1Gi }
+    # Sin volumen persistente: las métricas se pierden al recrear el pod (retención de 6 h).
+    storageSpec: {}
+
+alertmanager:
+  # Mismo enrutado que en Compose (infra/alertmanager/alertmanager.yml): todo va al webhook de
+  # alert-logger por HTTPS, validando su certificado con la CA de TechStore.
+  config:
+    route:
+      receiver: alert-logger
+      group_by: [alertname, service]
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 4h
+      routes: []
+    receivers:
+      - name: alert-logger
+        webhook_configs:
+          - url: https://alert-logger:8443/alerts
+            send_resolved: true
+            http_config:
+              tls_config:
+                ca_file: /etc/alertmanager/configmaps/techstore-ca/ca.crt
+                server_name: alert-logger
+    inhibit_rules:
+      - source_matchers: [alertname = ServiceDown]
+        target_matchers: [alertname =~ "HighErrorRate|HighLatencyP95"]
+        equal: [service]
+      - source_matchers: [alertname = PostgresDown]
+        target_matchers: [severity = warning]
+      # Con un nodo caído, sus pods son consecuencia.
+      - source_matchers: [alertname = NodeNotReady]
+        target_matchers: [alertname =~ "DeploymentReplicasMismatch|PodCrashLooping"]
+  alertmanagerSpec:
+    replicas: 1
+    retention: 24h
+    configMaps: [techstore-ca]
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { cpu: 100m, memory: 96Mi }
+
+grafana:
+  # Usuario y contraseña en el Secret grafana-admin, generado por `make k8s-deploy`.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsEnabled: false
+  persistence:
+    enabled: false
+  grafana.ini:
+    users:
+      allow_sign_up: false
+    # Sin descargas de grafana.com al arrancar: el clúster no depende de internet.
+    plugins:
+      preinstall_disabled: true
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+      check_for_plugin_updates: false
+    log:
+      mode: console
+    log.console:
+      format: json
+    dashboards:
+      default_home_dashboard_path: /tmp/dashboards/techstore.json
+  # Dashboards provisionados: cualquier ConfigMap de `monitoring` con la etiqueta grafana_dashboard.
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: '1'
+      folder: /tmp/dashboards
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { cpu: 100m, memory: 128Mi }
+  # El primer arranque migra su base SQLite: necesita CPU y margen antes del liveness.
+  livenessProbe:
+    initialDelaySeconds: 180
+  resources:
+    requests: { cpu: 50m, memory: 160Mi }
+    limits: { cpu: '1', memory: 512Mi }

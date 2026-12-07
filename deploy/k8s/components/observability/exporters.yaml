@@ -1,0 +1,371 @@
+# postgres-exporter: se conecta a PostgreSQL con TLS (verify-full) y sirve /metrics por HTTPS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-exporter
+  namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: postgres-exporter
+spec:
+  selector:
+    app.kubernetes.io/name: postgres-exporter
+  ports:
+    - name: metrics
+      port: 9187
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-exporter
+  namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: postgres-exporter
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres-exporter
+        app.kubernetes.io/component: exporter
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres-exporter
+          image: prometheuscommunity/postgres-exporter:v0.17.1
+          args:
+            - --web.config.file=/etc/techstore/web/web-config.yml
+          env:
+            - name: DATA_SOURCE_URI
+              value: postgres:5432/postgres?sslmode=verify-full&sslrootcert=/etc/techstore/tls/ca.crt
+            - name: DATA_SOURCE_USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+          ports:
+            - name: metrics
+              containerPort: 9187
+          readinessProbe:
+            httpGet: { path: /, port: metrics, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /, port: metrics, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 96Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: web-config, mountPath: /etc/techstore/web, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: postgres-exporter-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: web-config
+          configMap:
+            name: exporter-web-config
+---
+# redis-exporter: Redis no usa TLS (red interna, con contraseña); el exporter sirve /metrics por HTTPS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-exporter
+  namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: redis-exporter
+spec:
+  selector:
+    app.kubernetes.io/name: redis-exporter
+  ports:
+    - name: metrics
+      port: 9121
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-exporter
+  namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: redis-exporter
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis-exporter
+        app.kubernetes.io/component: exporter
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis-exporter
+          image: oliver006/redis_exporter:v1.74.0
+          env:
+            - name: REDIS_ADDR
+              value: redis://redis:6379
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: redis-credentials, key: REDIS_PASSWORD }
+            - name: REDIS_EXPORTER_TLS_SERVER_CERT_FILE
+              value: /etc/techstore/tls/server.crt
+            - name: REDIS_EXPORTER_TLS_SERVER_KEY_FILE
+              value: /etc/techstore/tls/server.key
+          ports:
+            - name: metrics
+              containerPort: 9121
+          readinessProbe:
+            httpGet: { path: /health, port: metrics, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /health, port: metrics, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: redis-exporter-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+---
+# waf-log-exporter: recibe por syslog (UDP) el código de estado de cada respuesta del WAF y los
+# cuenta en techstore_waf_responses_total. El mismo script de Compose, montado desde un ConfigMap.
+apiVersion: v1
+kind: Service
+metadata:
+  name: waf-log-exporter
+  namespace: techstore-edge
+  labels:
+    app.kubernetes.io/name: waf-log-exporter
+spec:
+  selector:
+    app.kubernetes.io/name: waf-log-exporter
+  ports:
+    - name: syslog
+      port: 5514
+      targetPort: syslog
+      protocol: UDP
+    - name: metrics
+      port: 9114
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: waf-log-exporter
+  namespace: techstore-edge
+  labels:
+    app.kubernetes.io/name: waf-log-exporter
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: waf-log-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: waf-log-exporter
+        app.kubernetes.io/component: exporter
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: waf-log-exporter
+          image: node:22-alpine
+          command: [node, /app/waf-log-exporter.mjs]
+          env:
+            - name: NODE_EXTRA_CA_CERTS
+              value: /etc/techstore/tls/ca.crt
+          ports:
+            - name: syslog
+              containerPort: 5514
+              protocol: UDP
+            - name: metrics
+              containerPort: 9114
+          readinessProbe:
+            httpGet: { path: /health, port: metrics, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /health, port: metrics, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: script, mountPath: /app, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: waf-log-exporter-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: script
+          configMap:
+            name: waf-log-exporter-script
+---
+# alert-logger: receptor webhook de Alertmanager (HTTPS). Registra cada alerta en JSON en su
+# salida (correo simulado): `kubectl -n monitoring logs deployment/alert-logger`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-logger
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alert-logger
+spec:
+  selector:
+    app.kubernetes.io/name: alert-logger
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-logger
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alert-logger
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alert-logger
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: alert-logger
+        app.kubernetes.io/component: alerting
+        app.kubernetes.io/part-of: techstore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: alert-logger
+          image: node:22-alpine
+          command: [node, /app/alert-logger.mjs]
+          env:
+            - name: ALERT_EMAIL_TO
+              value: guardia@techstore.dev
+            - name: NODE_EXTRA_CA_CERTS
+              value: /etc/techstore/tls/ca.crt
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: script, mountPath: /app, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: alert-logger-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: script
+          configMap:
+            name: alert-logger-script

@@ -3,6 +3,8 @@ kind: Service
 metadata:
   name: waf
   namespace: techstore-edge
+  labels:
+    app.kubernetes.io/name: waf
   annotations:
     # Traefik reencripta hacia el WAF validando su certificado con la CA (ServersTransport).
     traefik.ingress.kubernetes.io/service.serversscheme: https
