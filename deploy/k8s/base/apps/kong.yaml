@@ -36,7 +36,7 @@ metadata:
   name: kong
   namespace: techstore-apps
 spec:
-  replicas: 1
+  # Sin `replicas`: las gestiona el HPA (autoscaling.yaml).
   selector:
     matchLabels:
       app.kubernetes.io/name: kong

@@ -17,6 +17,10 @@ OVERLAY="${K8S_OVERLAY:-dev}"
 # Imagen de k3s fijada: el clúster es reproducible aunque cambie la versión de k3d.
 K3S_IMAGE="${K3S_IMAGE:-rancher/k3s:v1.35.5-k3s1}"
 API_PORT="${K8S_API_PORT:-6550}"
+# Tiempo sin latidos del kubelet tras el que un nodo pasa a NotReady (por defecto 50 s en
+# Kubernetes). Mientras tanto sus pods siguen en los Endpoints y parte del tráfico se pierde, así
+# que aquí se acorta. Solo se aplica al crear el clúster.
+NODE_GRACE="${K8S_NODE_GRACE:-20s}"
 
 # Nombre o IP con que el navegador y el celular llegan al clúster. `localhost` = solo este
 # equipo; la IP de la laptop en la red (p. ej. 192.168.1.50) = modo LAN.

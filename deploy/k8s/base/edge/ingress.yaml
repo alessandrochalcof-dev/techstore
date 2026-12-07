@@ -11,6 +11,21 @@ spec:
   serverName: waf
   rootCAs:
     - configMap: techstore-ca
+  # Si un pod del WAF estaba en un nodo que acaba de caer, la conexión no recibe respuesta: se
+  # abandona a los 2 s (por defecto 30 s) y el middleware `retry` la repite contra otro pod.
+  forwardingTimeouts:
+    dialTimeout: 2s
+---
+# Reintenta solo cuando no se llegó a conectar con el WAF (nunca una petición ya enviada).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: retry
+  namespace: techstore-edge
+spec:
+  retry:
+    attempts: 3
+    initialInterval: 100ms
 ---
 # Certificado por defecto de Traefik: se llega por localhost o por IP (modo LAN), y una IP no
 # envía SNI, así que no basta con asociar el certificado a un host.
@@ -39,6 +54,7 @@ metadata:
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: 'true'
+    traefik.ingress.kubernetes.io/router.middlewares: techstore-edge-retry@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:

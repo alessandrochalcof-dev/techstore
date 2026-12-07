@@ -12,3 +12,13 @@ labels:
 
 # La observabilidad es opcional aquí: `K8S_OBSERVABILITY=true make k8s-deploy` añade el
 # componente ../../components/observability e instala kube-prometheus-stack.
+
+# Para ahorrar memoria, el HPA parte de 1 réplica en lugar de 2 (con una sola réplica no hay
+# tolerancia a la caída de un nodo: las demos de K7 están pensadas para el overlay dev).
+patches:
+  - target:
+      kind: HorizontalPodAutoscaler
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1

@@ -38,6 +38,7 @@ up() {
     k3d cluster create "$CLUSTER" \
       --image "$K3S_IMAGE" --servers 1 --agents 2 \
       --api-port "127.0.0.1:$API_PORT" \
+      --k3s-arg "--kube-controller-manager-arg=node-monitor-grace-period=$NODE_GRACE@server:*" \
       -p "$BIND_ADDR:$HTTP_PORT:80@loadbalancer" \
       -p "$BIND_ADDR:$HTTPS_PORT:443@loadbalancer" \
       -p "$BIND_ADDR:$KC_PORT:$KC_PORT@loadbalancer" \

@@ -13,8 +13,9 @@ labels:
   - pairs:
       techstore.dev/overlay: dev
 
-# Dos réplicas de los componentes sin estado (WAF, Kong, Catalog, Order y Shell), repartidas
-# entre nodos con topologySpreadConstraints.
+# Dos réplicas de cada componente sin estado, repartidas entre nodos con
+# topologySpreadConstraints: la caída de un nodo no deja a ninguno sin pods. Kong, Catalog y Order
+# no aparecen aquí porque sus réplicas (mínimo 2) las gestiona el HPA.
 patches:
   - target:
       kind: Deployment
@@ -26,7 +27,7 @@ patches:
         value: 2
   - target:
       kind: Deployment
-      name: kong
+      name: inventory
       namespace: techstore-apps
     patch: |-
       - op: replace
@@ -34,7 +35,7 @@ patches:
         value: 2
   - target:
       kind: Deployment
-      name: catalog
+      name: payment
       namespace: techstore-apps
     patch: |-
       - op: replace
@@ -42,7 +43,7 @@ patches:
         value: 2
   - target:
       kind: Deployment
-      name: order
+      name: notification
       namespace: techstore-apps
     patch: |-
       - op: replace
@@ -51,6 +52,30 @@ patches:
   - target:
       kind: Deployment
       name: shell
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: mfe-catalog
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: mfe-cart
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: mfe-orders
       namespace: techstore-apps
     patch: |-
       - op: replace

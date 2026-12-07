@@ -13,6 +13,27 @@ resources:
   - rules-kubernetes.yaml
 
 patches:
+  # Igual que en la base: los Deployments del componente (exporters, alert-logger) se
+  # reprograman a los 30 s de caer su nodo, no a los 5 minutos.
+  - target:
+      kind: Deployment
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: todos
+      spec:
+        template:
+          spec:
+            tolerations:
+              - key: node.kubernetes.io/not-ready
+                operator: Exists
+                effect: NoExecute
+                tolerationSeconds: 30
+              - key: node.kubernetes.io/unreachable
+                operator: Exists
+                effect: NoExecute
+                tolerationSeconds: 30
   - path: waf-patch.yaml
 
 generatorOptions:

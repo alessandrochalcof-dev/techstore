@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# Demos de escalado y resiliencia (paso K7). Uso: demo.sh hpa | rollout | failover
+#
+#   hpa       carga con k6 sobre POST /api/orders y evolución de las réplicas de los HPA.
+#   rollout   versión nueva de un servicio y rollback, con compras continuas y cero errores.
+#   failover  detiene un nodo agent, sigue comprando, muestra los pods reprogramados y lo reinicia.
+#
+# Están pensadas para el overlay dev (dos réplicas de cada componente sin estado).
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+need kubectl k3d docker node
+require_cluster
+
+APPS_NS=techstore-apps
+WORK=deploy/k8s/.build/demo
+mkdir -p "$WORK"
+
+# Credenciales de prueba, leídas de los Secrets del clúster a variables de entorno (no se imprimen).
+load_test_credentials() {
+  local key
+  for key in CUSTOMER_EMAIL CUSTOMER_PASSWORD KEYCLOAK_TESTS_CLIENT_SECRET; do
+    export "$key=$(secret_value techstore-identity keycloak-realm-secrets "$key")"
+  done
+  export NODE_EXTRA_CA_CERTS=infra/certs/ca.crt
+  export E2E_API_URL="$K8S_PUBLIC_URL/api" KEYCLOAK_PUBLIC_URL="$K8S_KEYCLOAK_URL"
+}
+
+hr() { printf '\n[k8s] ── %s ──\n' "$*"; }
+
+# --- compras en bucle en segundo plano (rollout y failover) ---------------------------------
+LOOP_PID=""
+start_buy_loop() { # intervalo_ms token_de_pago
+  rm -f "$WORK/stop" "$WORK/summary.json"
+  STOP_FILE="$WORK/stop" SUMMARY_FILE="$WORK/summary.json" INTERVAL_MS="$1" PAYMENT_TOKEN="$2" \
+    node deploy/k8s/tests/demo/buy-loop.mjs &
+  LOOP_PID=$!
+}
+
+stop_buy_loop() {
+  [[ -n "$LOOP_PID" ]] || return 0
+  : >"$WORK/stop"
+  wait "$LOOP_PID" || die "el bucle de compras terminó con error"
+  LOOP_PID=""
+}
+
+summary_field() { node -e 'const s=require("./"+process.argv[1]);const v=s[process.argv[2]];console.log(typeof v==="object"&&v!==null?JSON.stringify(v):v)' "$WORK/summary.json" "$1"; }
+
+print_summary() {
+  log "compras enviadas:  $(summary_field sent)"
+  log "aceptadas (201):   $(summary_field accepted)"
+  log "fallidas:          $(summary_field failed) ($(summary_field failedPercent) %)  motivos: $(summary_field reasons)"
+  [[ "$(summary_field failed)" == 0 ]] ||
+    log "ventana de fallos: del segundo $(summary_field firstFailureAt) al $(summary_field lastFailureAt) del bucle"
+  log "estado final:      $(summary_field final)"
+}
+
+# --- 1. HPA --------------------------------------------------------------------------------
+demo_hpa() {
+  local rate="${RATE:-15}" duration="${DURATION:-3m}" net="container:k3d-$CLUSTER-serverlb" here
+  here="$(pwd -W 2>/dev/null || pwd)"
+  load_test_credentials
+
+  hr "estado inicial de los HPA"
+  k -n "$APPS_NS" get hpa
+
+  hr "carga: k6, $rate pedidos/s durante $duration contra POST /api/orders (por el Ingress)"
+  # k6 comparte la red del balanceador de k3d: `localhost` es la misma entrada que usa el
+  # navegador (Traefik → WAF → Kong), con el certificado válido para ese nombre. Dentro de esa
+  # red el balanceador escucha siempre en el 443, sea cual sea el puerto publicado en el equipo.
+  docker run --rm --network "$net" \
+    -v "$here/tests/load:/scripts:ro" -v "$here/infra/certs/ca.crt:/etc/techstore/tls/ca.crt:ro" \
+    -e SSL_CERT_FILE=/etc/techstore/tls/ca.crt \
+    -e API_URL="https://localhost/api" -e KEYCLOAK_URL="https://localhost:$KC_PORT" \
+    -e RATE="$rate" -e DURATION="$duration" -e PAYMENT_TOKEN="${PAYMENT_TOKEN:-tok_chargeDeclined}" \
+    -e KEYCLOAK_TESTS_CLIENT_SECRET -e CUSTOMER_EMAIL -e CUSTOMER_PASSWORD \
+    grafana/k6:1.4.2 run --quiet --no-color /scripts/orders.k6.js >"$WORK/k6.log" 2>&1 &
+  local k6_pid=$! start=$SECONDS peak=0 now
+
+  replicas_total() { k -n "$APPS_NS" get hpa -o 'jsonpath={range .items[*]}{.status.currentReplicas}{"\n"}{end}' | awk '{s+=$1} END {print s+0}'; }
+  local base
+  base="$(k -n "$APPS_NS" get hpa -o 'jsonpath={range .items[*]}{.spec.minReplicas}{"\n"}{end}' | awk '{s+=$1} END {print s+0}')"
+
+  while kill -0 "$k6_pid" 2>/dev/null; do
+    sleep 15
+    log "t=$((SECONDS - start)) s (con carga)"
+    k -n "$APPS_NS" get hpa --no-headers
+    now="$(replicas_total)"
+    ((now > peak)) && peak=$now
+  done
+  wait "$k6_pid" || log "k6 terminó con umbrales incumplidos (ver el resumen): es una prueba de carga, no falla la demo"
+  hr "resumen de k6"
+  grep -E 'orders_created|orders_rate_limited|http_req_duration|http_req_failed|checks_succeeded|✓|✗' "$WORK/k6.log" | sed 's/^/  /' || cat "$WORK/k6.log"
+  ((peak > base)) || die "ningún HPA escaló: réplicas totales $peak (mínimo $base). Prueba con RATE más alto"
+  log "réplicas totales en el pico: $peak (mínimo $base)"
+
+  hr "sin carga: los HPA esperan 2 minutos y quitan 1 pod por minuto"
+  local wait_down="${K8S_DEMO_SCALE_DOWN_TIMEOUT:-600}"
+  start=$SECONDS
+  while true; do
+    sleep 30
+    log "t=$((SECONDS - start)) s (sin carga)"
+    k -n "$APPS_NS" get hpa --no-headers
+    now="$(replicas_total)"
+    ((now <= base)) && break
+    ((SECONDS - start < wait_down)) || die "las réplicas no volvieron al mínimo en $wait_down s"
+  done
+  log "demo HPA correcta: las réplicas subieron hasta $peak y volvieron a $base"
+}
+
+# --- 2. Rolling update y rollback ------------------------------------------------------------
+demo_rollout() {
+  local svc="${K8S_DEMO_SERVICE:-order}" current new
+  load_test_credentials
+  current="$(k -n "$APPS_NS" get deploy "$svc" -o "jsonpath={.spec.template.spec.containers[?(@.name=='$svc')].image}")"
+  [[ -n "$current" ]] || die "no existe el Deployment $svc con un contenedor $svc"
+  new="${current%-demo}-demo"
+
+  hr "versión nueva de $svc: $new"
+  # La misma imagen con otro tag: basta para que Kubernetes haga un rolling update real
+  # (pods nuevos, readiness, retirada de los viejos) sin tener que recompilar.
+  docker tag "$current" "$new"
+  k3d image import "$new" -c "$CLUSTER" >/dev/null
+  k -n "$APPS_NS" get deploy "$svc" -o 'jsonpath=estrategia: maxSurge={.spec.strategy.rollingUpdate.maxSurge} maxUnavailable={.spec.strategy.rollingUpdate.maxUnavailable}{"\n"}'
+
+  hr "carga continua: 2 compras por segundo (pago rechazado: la saga compensa y no gasta stock)"
+  start_buy_loop 500 tok_chargeDeclined
+  trap 'touch "$WORK/stop"' EXIT
+  sleep 10
+
+  hr "rolling update → $new"
+  k -n "$APPS_NS" set image "deploy/$svc" "$svc=$new" >/dev/null
+  k -n "$APPS_NS" annotate "deploy/$svc" --overwrite kubernetes.io/change-cause="demo: $new" >/dev/null
+  k -n "$APPS_NS" rollout status "deploy/$svc" --timeout=300s
+  k -n "$APPS_NS" get pods -l "app.kubernetes.io/name=$svc" \
+    -o 'custom-columns=POD:.metadata.name,IMAGEN:.spec.containers[0].image,NODO:.spec.nodeName,LISTO:.status.containerStatuses[0].ready'
+  sleep 10
+
+  hr "rollback a la versión anterior"
+  k -n "$APPS_NS" rollout undo "deploy/$svc" >/dev/null
+  k -n "$APPS_NS" rollout status "deploy/$svc" --timeout=300s
+  k -n "$APPS_NS" get pods -l "app.kubernetes.io/name=$svc" \
+    -o 'custom-columns=POD:.metadata.name,IMAGEN:.spec.containers[0].image,NODO:.spec.nodeName,LISTO:.status.containerStatuses[0].ready'
+  sleep 10
+
+  hr "resultado"
+  stop_buy_loop
+  trap - EXIT
+  print_summary
+  local after
+  after="$(k -n "$APPS_NS" get deploy "$svc" -o "jsonpath={.spec.template.spec.containers[?(@.name=='$svc')].image}")"
+  [[ "$after" == "$current" ]] || die "tras el rollback la imagen es $after y debía ser $current"
+  [[ "$(summary_field failed)" == 0 ]] || die "hubo compras fallidas durante la actualización o el rollback"
+  [[ "$(summary_field final)" != *PENDING* ]] || die "quedaron pedidos sin terminar (PENDING)"
+  log "demo rollout correcta: $(summary_field sent) compras, 0 errores, imagen de nuevo en $current"
+}
+
+# --- 3. Caída de un nodo ----------------------------------------------------------------------
+# Nodo agent a detener: el que no aloja datos (StatefulSets) ni piezas únicas del sistema
+# (Traefik, CoreDNS). Si se detuviera uno de esos, la demo mediría otra cosa: ver docs/kubernetes.md.
+pick_node() {
+  local node critical
+  critical="$(
+    k get pods -A -o 'jsonpath={range .items[*]}{.spec.nodeName} {.metadata.namespace}/{.metadata.name} {.metadata.ownerReferences[0].kind}{"\n"}{end}' |
+      awk '$3 == "StatefulSet" && $2 ~ /^techstore-data\// || $2 ~ /^kube-system\/(traefik|coredns)-/ {print $1}' | sort -u
+  )"
+  for node in $(cluster_nodes | grep -- '-agent-' | sort); do
+    grep -qx "$node" <<<"$critical" || { echo "$node"; return 0; }
+  done
+  return 1
+}
+
+unavailable_deployments() {
+  k get deploy -A -o 'jsonpath={range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.replicas} {.status.availableReplicas}{"\n"}{end}' |
+    awk '$1 ~ /^techstore-/ && $2 != ($3 == "" ? 0 : $3) {printf "%s(%s/%s) ", $1, ($3 == "" ? 0 : $3), $2}'
+}
+
+demo_failover() {
+  local node="${K8S_DEMO_NODE:-}" max_failed="${K8S_DEMO_MAX_FAILED_PERCENT:-15}" stopped_at state
+  load_test_credentials
+  if [[ -z "$node" ]]; then
+    node="$(pick_node)" || die "los dos agents alojan datos, Traefik o CoreDNS: elige uno con K8S_DEMO_NODE=k3d-$CLUSTER-agent-N sabiendo que la tienda se interrumpirá"
+  fi
+  cluster_nodes | grep -qx "$node" || die "no existe el nodo $node"
+  [[ -z "$(unavailable_deployments)" ]] || die "hay Deployments sin todas sus réplicas antes de empezar: $(unavailable_deployments)"
+
+  hr "nodo que se va a detener: $node. Pods de TechStore que corren en él"
+  k get pods -A --field-selector "spec.nodeName=$node" --no-headers | awk '$1 ~ /^techstore-/ {printf "  %-20s %s\n", $1, $2}'
+
+  # Cada compra aprobada gasta una unidad: se repone el stock para que la demo se pueda repetir.
+  k -n "$DATA_NS" exec postgres-0 -- sh -c 'psql -q -U "$POSTGRES_USER" -d inventory_db -c "UPDATE stock SET available = 500 WHERE available < 500"' >/dev/null
+
+  hr "compras en bucle: 1 por segundo, pago aprobado (cada una recorre la saga completa)"
+  local loop_started=$SECONDS detected recovered
+  start_buy_loop 1000 tok_visa
+  trap 'touch "$WORK/stop"; docker start "$node" >/dev/null 2>&1 || true' EXIT
+  sleep 15
+
+  hr "docker stop $node"
+  docker stop "$node" >/dev/null
+  stopped_at=$SECONDS
+  while true; do
+    sleep 10
+    state="$(k get node "$node" --no-headers | awk '{print $2}')"
+    log "t=$((SECONDS - stopped_at)) s  nodo: $state  Deployments incompletos: $(unavailable_deployments)"
+    [[ "$state" == NotReady && -z "${detected:-}" ]] && detected=$((SECONDS - loop_started))
+    [[ "$state" == NotReady && -z "$(unavailable_deployments)" ]] && break
+    ((SECONDS - stopped_at < 300)) || die "los pods no se reprogramaron en 300 s"
+  done
+  log "todos los Deployments recuperaron sus réplicas $((SECONDS - stopped_at)) s después de la caída"
+  recovered=$((SECONDS - loop_started))
+
+  hr "pods reprogramados en los otros nodos (creados tras la caída)"
+  k get pods -A -o wide --sort-by=.metadata.creationTimestamp --no-headers |
+    awk -v limit="$((SECONDS - stopped_at + 5))" '
+      function secs(a,   n) { n = a + 0; if (a ~ /h/) return 99999; if (a ~ /m/) { split(a, p, "m"); return p[1] * 60 + p[2] + 0 } return n }
+      $1 ~ /^techstore-/ && $4 == "Running" && secs($6) <= limit {printf "  %-20s %-34s %s\n", $1, $2, $8}'
+  sleep 10
+
+  hr "docker start $node"
+  docker start "$node" >/dev/null
+  k wait --for=condition=Ready "node/$node" --timeout=180s >/dev/null
+  k get nodes --no-headers | awk '{printf "  %-26s %s\n", $1, $2}'
+  sleep 10
+
+  hr "resultado"
+  stop_buy_loop
+  trap - EXIT
+  print_summary
+  # Fallos por fase: antes de que Kubernetes marque el nodo como NotReady sus pods siguen en los
+  # Endpoints y parte del tráfico va a un nodo que ya no responde; después, no debe fallar nada.
+  local before after
+  before="$(node -e 'const s=require("./"+process.argv[1]);console.log(s.failureSeconds.filter(t=>t<=+process.argv[2]+10).length)' "$WORK/summary.json" "$detected")"
+  after="$(node -e 'const s=require("./"+process.argv[1]);console.log(s.failureSeconds.filter(t=>t>+process.argv[2]+10).length)' "$WORK/summary.json" "$detected")"
+  log "nodo detenido en el segundo $((stopped_at - loop_started)) del bucle; NotReady hacia el $detected; réplicas completas en el $recovered"
+  log "fallos hasta la detección (+10 s): $before · fallos después: $after"
+  log "los pods no vuelven solos al nodo recuperado; 'kubectl -n $APPS_NS rollout restart deploy' los reparte de nuevo"
+  [[ "$(summary_field final)" != *PENDING* ]] || die "quedaron pedidos sin terminar (PENDING)"
+  [[ "$after" == 0 ]] || die "siguieron fallando compras después de detectarse la caída del nodo"
+  awk -v f="$(summary_field failedPercent)" -v m="$max_failed" 'BEGIN {exit !(f <= m)}' ||
+    die "fallaron el $(summary_field failedPercent) % de las compras (máximo aceptado: $max_failed %)"
+  log "demo failover correcta: la tienda siguió atendiendo compras con $node detenido"
+}
+
+case "${1:-}" in
+  hpa) demo_hpa ;;
+  rollout) demo_rollout ;;
+  failover) demo_failover ;;
+  *) die "uso: demo.sh hpa | rollout | failover" ;;
+esac

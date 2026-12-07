@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test k8s-monitor-test k8s-alert-test k8s-grafana k8s-prometheus k8s-security-check k8s-netpol k8s-scan
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test k8s-monitor-test k8s-alert-test k8s-grafana k8s-prometheus k8s-security-check k8s-netpol k8s-scan k8s-demo-hpa k8s-demo-rollout k8s-demo-failover
 
 .env:
 	cp .env.example .env
@@ -178,3 +178,19 @@ k8s-netpol:
 # Escanea con Trivy las imágenes propias y las de terceros (vulnerabilidades HIGH y CRITICAL).
 k8s-scan:
 	bash deploy/k8s/scripts/scan.sh
+
+# --- Demos de escalado y resiliencia (overlay dev). Ver docs/kubernetes.md.
+# Carga con k6 sobre POST /api/orders y evolución de las réplicas de los HPA (unos 10 minutos).
+# Variables: RATE (pedidos/s, 15) y DURATION (3m).
+k8s-demo-hpa:
+	bash deploy/k8s/scripts/demo.sh hpa
+
+# Versión nueva de un servicio (K8S_DEMO_SERVICE, por defecto order) y rollback, con compras
+# continuas: falla si alguna compra da error.
+k8s-demo-rollout:
+	bash deploy/k8s/scripts/demo.sh rollout
+
+# Detiene un nodo agent (K8S_DEMO_NODE para elegirlo), compra en bucle, muestra los pods
+# reprogramados y vuelve a iniciar el nodo.
+k8s-demo-failover:
+	bash deploy/k8s/scripts/demo.sh failover

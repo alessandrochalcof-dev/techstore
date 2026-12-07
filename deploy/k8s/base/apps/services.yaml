@@ -28,7 +28,7 @@ metadata:
   labels:
     app.kubernetes.io/name: catalog
 spec:
-  replicas: 1
+  # Sin `replicas`: las gestiona el HPA (autoscaling.yaml).
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate
@@ -294,7 +294,7 @@ metadata:
   labels:
     app.kubernetes.io/name: order
 spec:
-  replicas: 1
+  # Sin `replicas`: las gestiona el HPA (autoscaling.yaml).
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate
@@ -327,6 +327,49 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: order
+      initContainers:
+        # Las NetworkPolicies tardan unos segundos en aplicarse a la IP de un pod recién creado.
+        # Si Order arranca antes, su primera conexión gRPC con Inventory se queda sin respuesta y
+        # el cliente tarda ~20 s en reintentar: mientras tanto el pod está Ready y responde 503 a
+        # las compras. Este paso espera a que las dependencias acepten conexiones desde el pod.
+        - name: wait-network
+          image: techstore/order:0.0.0-unset
+          command:
+            - node
+            - -e
+            - |
+              const net = require('node:net');
+              const targets = process.env.WAIT_FOR.split(' ');
+              const reachable = (target) =>
+                new Promise((resolve) => {
+                  const [host, port] = target.split(':');
+                  const socket = net.connect({ host, port: Number(port), timeout: 2000 });
+                  const done = (ok) => (socket.destroy(), resolve(ok));
+                  socket.once('connect', () => done(true));
+                  socket.once('timeout', () => done(false));
+                  socket.once('error', () => done(false));
+                });
+              (async () => {
+                for (;;) {
+                  const results = await Promise.all(targets.map(reachable));
+                  if (results.every(Boolean)) return;
+                  await new Promise((r) => setTimeout(r, 500));
+                }
+              })();
+          env:
+            - name: WAIT_FOR
+              value: >-
+                inventory:50051 catalog:8080
+                postgres.techstore-data.svc.cluster.local:5432
+                rabbitmq.techstore-data.svc.cluster.local:5671
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
       containers:
         - name: order
           # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.

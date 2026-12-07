@@ -8,6 +8,7 @@ resources:
   - kong-config-job.yaml
   - services.yaml
   - frontends.yaml
+  - autoscaling.yaml
 
 configMapGenerator:
   # Plantilla de la configuración DB-less y el script que la completa: los mismos de Compose.
