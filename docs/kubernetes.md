@@ -34,6 +34,9 @@ detiene y dice qué contenedor lo usa.
 | `make k8s-edge-test`                       | Comprueba la entrada desde este equipo: redirección a HTTPS, cabeceras, login PKCE, `iss`, 401 y 403.                                                                                                                                                   |
 | `make k8s-security-check`                  | Seguridad del clúster: Pod Security, contenedores sin root, imágenes sin `:latest`, permisos de las ServiceAccounts, NetworkPolicies con pods temporales y Secrets fuera del repo y de los logs.                                                        |
 | `make k8s-scan`                            | Escanea con Trivy las imágenes propias y las de terceros (HIGH y CRITICAL). No necesita el clúster.                                                                                                                                                     |
+| `make k8s-demo-hpa`                        | Demo: carga con k6 y réplicas de los HPA subiendo y bajando.                                                                                                                                                                                            |
+| `make k8s-demo-rollout`                    | Demo: versión nueva de un servicio y rollback con compras continuas, sin errores.                                                                                                                                                                       |
+| `make k8s-demo-failover`                   | Demo: detiene un nodo agent, sigue comprando, muestra los pods reprogramados y lo reinicia.                                                                                                                                                             |
 | `make k8s-netpol`                          | Regenera las NetworkPolicies desde la matriz de flujos (`deploy/k8s/tools/netpol.py`).                                                                                                                                                                  |
 | `make k8s-monitor-test`                    | Observabilidad: targets en `up`, scrapes HTTPS con la CA, reglas, dashboards con datos tras una compra y `/metrics` cerrado desde fuera.                                                                                                                |
 | `make k8s-alert-test`                      | Escala Payment a 0 y espera `ServiceDown` en Prometheus y en alert-logger (unos 2 minutos).                                                                                                                                                             |
@@ -782,3 +785,173 @@ acordarse. Por orden de prioridad:
 
 Las NetworkPolicies y el nivel `restricted` reducen el alcance de estos hallazgos (ningún
 componente con CRITICAL es accesible desde fuera salvo Keycloak), pero no los sustituyen.
+
+## Escalado y resiliencia
+
+Tres demos, cada una con un solo comando. Están pensadas para el overlay `dev`.
+
+| Comando                  | Qué hace                                                                                          | Duración |
+| ------------------------ | ------------------------------------------------------------------------------------------------- | -------- |
+| `make k8s-demo-hpa`      | Carga con k6 sobre `POST /api/orders` y muestra cómo suben y bajan las réplicas.                  | ~10 min  |
+| `make k8s-demo-rollout`  | Despliega una versión nueva de un servicio y hace rollback, con compras continuas y cero errores. | ~2 min   |
+| `make k8s-demo-failover` | Detiene un nodo agent, sigue comprando, muestra los pods reprogramados y reinicia el nodo.        | ~3 min   |
+
+### Autoescalado (HPA)
+
+`deploy/k8s/base/apps/autoscaling.yaml` define un HorizontalPodAutoscaler para Order, Catalog y
+Kong. Esos Deployments no fijan `replicas`: las gestiona el HPA.
+
+| Componente | Mínimo | Máximo | Métrica                         |
+| ---------- | ------ | ------ | ------------------------------- |
+| Order      | 2      | 4      | CPU al 60 % de lo pedido (100m) |
+| Catalog    | 2      | 4      | CPU al 60 % de lo pedido (50m)  |
+| Kong       | 2      | 3      | CPU al 60 % de lo pedido (100m) |
+
+- Los máximos están pensados para una laptop: a tope son 11 pods, unos 1,6 GiB de memoria pedida.
+- `behavior`: al subir no hay ventana de estabilización y se añade como mucho 1 pod cada 30 s; al
+  bajar se esperan 2 minutos de carga baja y se quita 1 pod por minuto. Un pico corto no hace
+  oscilar las réplicas.
+- La métrica viene de metrics-server (lo instala k3s). La alerta `HPAMaxedOut` avisa si un HPA
+  lleva 10 minutos en su máximo.
+- En el overlay `lite` el mínimo es 1 réplica.
+
+`make k8s-demo-hpa` lanza `tests/load/orders.k6.js` (el mismo script de `make load`) desde un
+contenedor que comparte la red del balanceador de k3d, así que entra por el mismo camino que el
+navegador (Traefik → WAF → Kong). Imprime `kubectl get hpa` cada 15 s durante la carga y cada 30 s
+después, hasta que las réplicas vuelven al mínimo. Variables: `RATE` (pedidos por segundo, 15) y
+`DURATION` (3m). Falla si ningún HPA escala o si las réplicas no bajan.
+
+Medido con los valores por defecto: Order pasó de 2 a 4 réplicas (CPU al 200–300 % de lo pedido) y
+Kong de 2 a 3; Catalog se quedó en 2 (no superó el 50 %). k6 creó 2510 pedidos (13,8 por segundo)
+sin ningún 5xx, con 178 respuestas 429 del límite de Kong y un p95 de 539 ms. Unos 4 minutos
+después de terminar la carga, las réplicas habían vuelto al mínimo.
+
+El arranque de un proceso Node gasta más CPU que su `request`, así que tras un despliegue Order
+puede quedar unos minutos con réplicas de más. La demo espera a que los HPA vuelvan al mínimo
+antes de lanzar la carga.
+
+El límite de peticiones de Kong (300 por minuto y por IP de origen, contado en cada réplica) sigue
+activo: Kong ve como origen cada pod del WAF, así que con 2 WAF y 2 Kong admite unos 20 pedidos/s.
+Por encima, k6 recibe 429, que no cuentan como error del servicio.
+
+### Actualización sin caída y rollback
+
+Todos los Deployments comparten, por un parche en `deploy/k8s/base/kustomization.yaml`:
+
+- `maxSurge: 1` y `maxUnavailable: 0`: primero arranca un pod nuevo y, solo cuando está Ready, se
+  retira uno viejo. Nunca hay menos réplicas de las deseadas.
+- `preStop` con la acción `sleep` de 10 s: Kubernetes quita el pod de los Endpoints a la vez que
+  le pide parar, y durante unos segundos todavía le llegan peticiones. Con la pausa las atiende
+  y después recibe SIGTERM.
+
+Order necesitó dos cuidados más, encontrados al medir la demo (sin ellos fallaba un 11–15 % de las
+compras durante la actualización):
+
+- Un initContainer (`wait-network`) espera a que Inventory, Catalog, PostgreSQL y RabbitMQ acepten
+  conexiones desde el pod. Las NetworkPolicies tardan unos segundos en aplicarse a la IP de un pod
+  recién creado; si Order arrancaba antes, su conexión gRPC con Inventory quedaba sin respuesta,
+  el cliente tardaba unos 20 s en reintentar y, mientras tanto, el pod estaba Ready y respondía 503.
+- El cliente gRPC abre el canal con Inventory antes de que el servicio empiece a escuchar, para
+  que la primera compra de un pod nuevo no pague la conexión dentro de su plazo de 3 s.
+
+`make k8s-demo-rollout` etiqueta la imagen actual de un servicio (`K8S_DEMO_SERVICE`, por defecto
+`order`) con el sufijo `-demo`, la importa en el clúster y hace `kubectl set image`. Mientras,
+`deploy/k8s/tests/demo/buy-loop.mjs` lanza 2 compras por segundo por la entrada pública. Después
+ejecuta `kubectl rollout undo` y comprueba que la imagen vuelve a ser la original. Falla si
+cualquier compra da error o si queda un pedido en PENDING. Las compras usan un pago rechazado para
+no gastar stock: la saga se ejecuta entera y compensa.
+
+### Caída de un nodo
+
+Qué se configuró para que la tienda aguante la pérdida de un nodo agent:
+
+- **Dos réplicas de cada componente sin estado** en el overlay `dev`, repartidas entre nodos
+  (`topologySpreadConstraints`).
+- **`tolerationSeconds: 30`** para `not-ready` y `unreachable` en todos los Deployments (por
+  defecto son 5 minutos): a los 30 s de marcarse el nodo como caído, sus pods se dan por perdidos
+  y se crean en otro nodo.
+- **Detección en 20 s**: `make k8s-up` crea el clúster con `node-monitor-grace-period=20s` (por
+  defecto 50 s; variable `K8S_NODE_GRACE`). Hasta que el nodo pasa a NotReady, sus pods siguen en
+  los Endpoints y parte del tráfico se envía a un nodo que ya no responde. Solo se aplica al crear
+  el clúster: en uno existente hay que hacer `make k8s-down` y `make k8s-up`.
+- **Tiempos de conexión cortos y reintentos en la entrada**: Traefik abandona a los 2 s una
+  conexión con un pod del WAF que no responde y reintenta con otro; el WAF espera 3 s a Kong y
+  Kong 2 s a los servicios, con reintentos.
+
+`make k8s-demo-failover` elige el agent que no aloja datos, Traefik ni CoreDNS
+(`K8S_DEMO_NODE` para forzar otro), repone el stock, lanza una compra por segundo con pago
+aprobado, hace `docker stop` del nodo, muestra cada 10 s el estado del nodo y los Deployments
+incompletos, lista los pods creados en los otros nodos, hace `docker start` y resume el resultado.
+Cada compra se intenta una sola vez: lo que cuenta como fallo es lo que vería un cliente sin
+reintentos. Falla si alguna compra falla después de detectarse la caída, si queda un pedido en
+PENDING o si el total de fallos supera el 15 % (`K8S_DEMO_MAX_FAILED_PERCENT`).
+
+Resultados medidos el 2026-12-07 (laptop, overlay `dev`, 1 compra por segundo):
+
+| Fase                                   | Duración | Compras aceptadas | Fallidas |
+| -------------------------------------- | -------- | ----------------- | -------- |
+| Antes de detener el nodo               | 17 s     | 16                | 0        |
+| Nodo detenido, todavía `Ready`         | ~17 s    | 11                | 6        |
+| Nodo `NotReady`, pods recreándose      | ~42 s    | 42                | 0        |
+| Réplicas completas (y vuelta del nodo) | ~45 s    | 44                | 0        |
+
+En total, 113 de 119 compras aceptadas (5 % de fallos) y las 113 terminaron en CONFIRMED. En
+otras ejecuciones la ventana de detección dejó entre 6 y 16 fallos, casi todos 504 del WAF, cuyo
+salto hacia Kong no reintenta. Antes de acortar la detección y los tiempos de conexión, la misma
+prueba dejaba 42 fallos en 50 s. El número varía con qué réplicas tocaban al nodo detenido.
+
+Dos hallazgos de las pruebas que conviene conocer:
+
+- Si el nodo detenido aloja **Keycloak**, los pods que se recrean no pueden descargar las claves
+  de firma (JWKS) hasta que Keycloak vuelve en otro nodo (unos 2 minutos) y responden 401. En esa
+  prueba fallaron 18 compras más. La demo evita ese nodo; la solución real son dos réplicas.
+- Tras abortar la demo a medias, el nodo vuelve vacío. La demo lo detecta y reparte los pods
+  antes de empezar, y al terminar siempre reinicia los Deployments para dejarlos repartidos.
+
+### Qué sobrevive a la caída de un nodo y qué no
+
+**Sobrevive (caída de un nodo agent):**
+
+- Los componentes sin estado con 2 o más réplicas repartidas: WAF, Kong, los cinco servicios y
+  los cuatro frontends. La réplica del otro nodo sigue atendiendo y la perdida se recrea en
+  menos de dos minutos.
+- Los pedidos en curso: los eventos están en RabbitMQ (colas durables) y en el Outbox de
+  PostgreSQL. Si la réplica que procesaba un mensaje desaparece, RabbitMQ lo entrega a otra, y la
+  idempotencia (`processed_events`) evita efectos duplicados.
+- Keycloak, con matices: tiene una sola réplica. Si estaba en el nodo caído, se recrea en otro
+  (su estado está en PostgreSQL), pero durante uno o dos minutos no se puede iniciar sesión. Las
+  sesiones ya abiertas siguen comprando contra los pods que ya tenían las claves de firma en
+  memoria; un pod recién creado no puede descargarlas y responde 401 hasta que Keycloak vuelve.
+
+**No sobrevive sin interrupción:**
+
+- **Los segundos previos a la detección.** Durante unos 20 s el nodo aún figura como Ready y parte
+  de las peticiones se envía a pods que ya no existen. Un salto sin reintento (el WAF hacia Kong,
+  Order hacia Catalog e Inventory) devuelve error al cliente.
+- **PostgreSQL, RabbitMQ y Redis.** Tienen una sola réplica y un volumen `local-path`, que es un
+  directorio del nodo server. Si cae ese nodo no se reprograman: quedan Pending hasta que vuelve
+  y, mientras, no se puede comprar ni consultar el catálogo.
+- **El plano de control.** Hay un solo server. Si cae, los pods de los agents siguen ejecutándose,
+  pero nada se reprograma, el HPA no escala y `kubectl` no responde. En k3d, además, ese nodo
+  aloja los datos.
+- **Piezas únicas del sistema**: Traefik, CoreDNS y metrics-server tienen una réplica y la
+  tolerancia por defecto de 5 minutos. Si el nodo caído aloja Traefik, la entrada se corta hasta
+  que se recrea; si aloja CoreDNS, fallan las resoluciones de nombres nuevas. Por eso la demo
+  evita ese nodo.
+- **Las conexiones SSE** abiertas contra una réplica de Notification del nodo caído se cortan; el
+  navegador se reconecta a otra réplica.
+- **El reparto de pods** no se rehace solo cuando el nodo vuelve: los pods se quedan donde se
+  recrearon hasta el siguiente despliegue o un `kubectl rollout restart`.
+
+**Cómo se resolvería en un entorno real:**
+
+- **Datos replicados con operadores**: CloudNativePG (un primario y réplicas con failover
+  automático), RabbitMQ Cluster Operator con colas quorum en 3 nodos y Redis con Sentinel o un
+  operador. Cada réplica en un nodo distinto, con anti-afinidad.
+- **Almacenamiento que no dependa de un nodo**: volúmenes replicados (Longhorn, Rook-Ceph) o discos
+  de red del proveedor, para que un pod con estado pueda arrancar en otro nodo con sus datos.
+- **Plano de control con 3 servers** (etcd embebido de k3s con quórum), detrás de un balanceador,
+  de modo que la pérdida de uno no detenga la API.
+- **Dos réplicas de Traefik, CoreDNS y Keycloak**, y reintentos con tiempos de conexión cortos en
+  todos los saltos internos (o una malla de servicios que los aplique de forma uniforme).
+- **Nodos en zonas distintas** y `topologySpreadConstraints` por zona, además de por nodo.

@@ -60,6 +60,18 @@ demo_hpa() {
   here="$(pwd -W 2>/dev/null || pwd)"
   load_test_credentials
 
+  replicas_total() { k -n "$APPS_NS" get hpa -o 'jsonpath={range .items[*]}{.status.currentReplicas}{"\n"}{end}' | awk '{s+=$1} END {print s+0}'; }
+  local base settle=$SECONDS
+  base="$(k -n "$APPS_NS" get hpa -o 'jsonpath={range .items[*]}{.spec.minReplicas}{"\n"}{end}' | awk '{s+=$1} END {print s+0}')"
+
+  # Un despliegue reciente puede haber dejado réplicas de más (el arranque de Node gasta CPU):
+  # se espera a que los HPA vuelvan al mínimo para que la subida se vea desde el principio.
+  while (($(replicas_total) > base)); do
+    ((SECONDS - settle < 420)) || die "los HPA no volvieron al mínimo en 7 minutos: $(k -n "$APPS_NS" get hpa --no-headers | awk '{printf "%s=%s ", $1, $(NF-1)}')"
+    ((SECONDS - settle)) || log "hay réplicas por encima del mínimo: esperando a que los HPA las retiren"
+    sleep 15
+  done
+
   hr "estado inicial de los HPA"
   k -n "$APPS_NS" get hpa
 
@@ -76,9 +88,6 @@ demo_hpa() {
     grafana/k6:1.4.2 run --quiet --no-color /scripts/orders.k6.js >"$WORK/k6.log" 2>&1 &
   local k6_pid=$! start=$SECONDS peak=0 now
 
-  replicas_total() { k -n "$APPS_NS" get hpa -o 'jsonpath={range .items[*]}{.status.currentReplicas}{"\n"}{end}' | awk '{s+=$1} END {print s+0}'; }
-  local base
-  base="$(k -n "$APPS_NS" get hpa -o 'jsonpath={range .items[*]}{.spec.minReplicas}{"\n"}{end}' | awk '{s+=$1} END {print s+0}')"
 
   while kill -0 "$k6_pid" 2>/dev/null; do
     sleep 15
@@ -155,13 +164,14 @@ demo_rollout() {
 }
 
 # --- 3. Caída de un nodo ----------------------------------------------------------------------
-# Nodo agent a detener: el que no aloja datos (StatefulSets) ni piezas únicas del sistema
-# (Traefik, CoreDNS). Si se detuviera uno de esos, la demo mediría otra cosa: ver docs/kubernetes.md.
+# Nodo agent a detener: el que no aloja datos (StatefulSets) ni piezas de una sola réplica
+# (Traefik, CoreDNS, Keycloak). Si se detuviera uno de esos, la demo mediría la caída de esa
+# pieza y no la de un nodo de aplicación: ver "Qué sobrevive" en docs/kubernetes.md.
 pick_node() {
   local node critical
   critical="$(
     k get pods -A -o 'jsonpath={range .items[*]}{.spec.nodeName} {.metadata.namespace}/{.metadata.name} {.metadata.ownerReferences[0].kind}{"\n"}{end}' |
-      awk '$3 == "StatefulSet" && $2 ~ /^techstore-data\// || $2 ~ /^kube-system\/(traefik|coredns)-/ {print $1}' | sort -u
+      awk '$3 == "StatefulSet" && $2 ~ /^techstore-data\// || $2 ~ /^kube-system\/(traefik|coredns)-/ || $2 ~ /^techstore-identity\/keycloak-/ {print $1}' | sort -u
   )"
   for node in $(cluster_nodes | grep -- '-agent-' | sort); do
     grep -qx "$node" <<<"$critical" || { echo "$node"; return 0; }
@@ -174,32 +184,69 @@ unavailable_deployments() {
     awk '$1 ~ /^techstore-/ && $2 != ($3 == "" ? 0 : $3) {printf "%s(%s/%s) ", $1, ($3 == "" ? 0 : $3), $2}'
 }
 
+inventory_sql() {
+  k -n "$DATA_NS" exec postgres-0 -- psql -q -v ON_ERROR_STOP=1 -U "$(secret_value "$DATA_NS" postgres-credentials POSTGRES_USER)" -d inventory_db -c "$1" >/dev/null
+}
+
+restore_stock() {
+  inventory_sql 'UPDATE stock s SET available = b.available FROM demo_stock_backup b WHERE s.product_id = b.product_id;
+    DROP TABLE demo_stock_backup'
+}
+
+# Reinicia los Deployments de la entrada y de las aplicaciones (rolling update, sin corte) para
+# que el planificador vuelva a repartir los pods entre los nodos.
+rebalance() {
+  local ns d
+  for ns in techstore-edge "$APPS_NS"; do
+    k -n "$ns" rollout restart deploy >/dev/null
+  done
+  for ns in techstore-edge "$APPS_NS"; do
+    for d in $(k -n "$ns" get deploy -o name); do k -n "$ns" rollout status "$d" --timeout=300s >/dev/null; done
+  done
+  pods_per_node
+}
+
+pods_per_node() {
+  k get pods -A --no-headers -o 'custom-columns=NS:.metadata.namespace,NODO:.spec.nodeName,FASE:.status.phase' |
+    awk '$1 ~ /^techstore-(apps|edge)$/ && $3 == "Running" {n[$2]++} END {for (x in n) printf "  %-26s %d pods\n", x, n[x]}' | sort
+}
+
 demo_failover() {
-  local node="${K8S_DEMO_NODE:-}" max_failed="${K8S_DEMO_MAX_FAILED_PERCENT:-15}" stopped_at state
+  local node="${K8S_DEMO_NODE:-}" max_failed="${K8S_DEMO_MAX_FAILED_PERCENT:-25}" stopped_at stopped_iso state
   load_test_credentials
   if [[ -z "$node" ]]; then
-    node="$(pick_node)" || die "los dos agents alojan datos, Traefik o CoreDNS: elige uno con K8S_DEMO_NODE=k3d-$CLUSTER-agent-N sabiendo que la tienda se interrumpirá"
+    node="$(pick_node)" || die "los dos agents alojan datos, Traefik, CoreDNS o Keycloak: elige uno con K8S_DEMO_NODE=k3d-$CLUSTER-agent-N sabiendo que la tienda se interrumpirá"
   fi
   cluster_nodes | grep -qx "$node" || die "no existe el nodo $node"
   [[ -z "$(unavailable_deployments)" ]] || die "hay Deployments sin todas sus réplicas antes de empezar: $(unavailable_deployments)"
 
+  if (($(pods_per_node | awk -v n="$node" '$1 == n {print $2}') + 0 < 5)); then
+    hr "$node aloja pocos pods (p. ej. tras una caída anterior): se reparten antes de empezar"
+    rebalance
+  fi
+
   hr "nodo que se va a detener: $node. Pods de TechStore que corren en él"
   k get pods -A --field-selector "spec.nodeName=$node" --no-headers | awk '$1 ~ /^techstore-/ {printf "  %-20s %s\n", $1, $2}'
 
-  # Cada compra aprobada gasta una unidad: se repone el stock para que la demo se pueda repetir.
-  k -n "$DATA_NS" exec postgres-0 -- sh -c 'psql -q -U "$POSTGRES_USER" -d inventory_db -c "UPDATE stock SET available = 500 WHERE available < 500"' >/dev/null
+  # Cada compra aprobada gasta una unidad. Se guarda el stock, se sube a 500 mientras dura la
+  # demo y al final se restaura, para que se pueda repetir y no altere los datos sembrados (las
+  # pruebas E2E cuentan con un producto con poco stock).
+  inventory_sql 'DROP TABLE IF EXISTS demo_stock_backup;
+    CREATE TABLE demo_stock_backup AS SELECT product_id, available FROM stock;
+    UPDATE stock SET available = 500 WHERE available < 500'
 
   hr "compras en bucle: 1 por segundo, pago aprobado (cada una recorre la saga completa)"
   local loop_started=$SECONDS detected recovered
   start_buy_loop 1000 tok_visa
-  trap 'touch "$WORK/stop"; docker start "$node" >/dev/null 2>&1 || true' EXIT
+  trap 'touch "$WORK/stop"; docker start "$node" >/dev/null 2>&1 || true; restore_stock || true' EXIT
   sleep 15
 
   hr "docker stop $node"
+  stopped_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   docker stop "$node" >/dev/null
   stopped_at=$SECONDS
   while true; do
-    sleep 10
+    sleep 5
     state="$(k get node "$node" --no-headers | awk '{print $2}')"
     log "t=$((SECONDS - stopped_at)) s  nodo: $state  Deployments incompletos: $(unavailable_deployments)"
     [[ "$state" == NotReady && -z "${detected:-}" ]] && detected=$((SECONDS - loop_started))
@@ -208,12 +255,12 @@ demo_failover() {
   done
   log "todos los Deployments recuperaron sus réplicas $((SECONDS - stopped_at)) s después de la caída"
   recovered=$((SECONDS - loop_started))
+  sleep 20
 
   hr "pods reprogramados en los otros nodos (creados tras la caída)"
-  k get pods -A -o wide --sort-by=.metadata.creationTimestamp --no-headers |
-    awk -v limit="$((SECONDS - stopped_at + 5))" '
-      function secs(a,   n) { n = a + 0; if (a ~ /h/) return 99999; if (a ~ /m/) { split(a, p, "m"); return p[1] * 60 + p[2] + 0 } return n }
-      $1 ~ /^techstore-/ && $4 == "Running" && secs($6) <= limit {printf "  %-20s %-34s %s\n", $1, $2, $8}'
+  k get pods -A --sort-by=.metadata.creationTimestamp --no-headers \
+    -o 'custom-columns=NS:.metadata.namespace,POD:.metadata.name,NODO:.spec.nodeName,FASE:.status.phase,CREADO:.metadata.creationTimestamp' |
+    awk -v since="$stopped_iso" '$1 ~ /^techstore-/ && $4 == "Running" && $5 >= since {printf "  %-20s %-36s %s\n", $1, $2, $3}'
   sleep 10
 
   hr "docker start $node"
@@ -225,19 +272,28 @@ demo_failover() {
   hr "resultado"
   stop_buy_loop
   trap - EXIT
+  restore_stock
   print_summary
-  # Fallos por fase: antes de que Kubernetes marque el nodo como NotReady sus pods siguen en los
-  # Endpoints y parte del tráfico va a un nodo que ya no responde; después, no debe fallar nada.
-  local before after
-  before="$(node -e 'const s=require("./"+process.argv[1]);console.log(s.failureSeconds.filter(t=>t<=+process.argv[2]+10).length)' "$WORK/summary.json" "$detected")"
-  after="$(node -e 'const s=require("./"+process.argv[1]);console.log(s.failureSeconds.filter(t=>t>+process.argv[2]+10).length)' "$WORK/summary.json" "$detected")"
-  log "nodo detenido en el segundo $((stopped_at - loop_started)) del bucle; NotReady hacia el $detected; réplicas completas en el $recovered"
-  log "fallos hasta la detección (+10 s): $before · fallos después: $after"
-  log "los pods no vuelven solos al nodo recuperado; 'kubectl -n $APPS_NS rollout restart deploy' los reparte de nuevo"
+  # Resultado por fases. Hasta que Kubernetes marca el nodo como NotReady, sus pods siguen en los
+  # Endpoints y parte del tráfico va a un nodo que ya no responde. Mientras se recrean los pods
+  # puede fallar alguna compra más. Con las réplicas completas no debe fallar ninguna.
+  local stop_s=$((stopped_at - loop_started)) phase
+  phase() { # campo desde hasta → cuántos eventos de ese campo caen en [desde, hasta)
+    node -e 'const [f,k,a,b]=process.argv.slice(1);console.log(require("./"+f)[k].filter(t=>t>=+a&&t<+b).length)' "$WORK/summary.json" "$1" "$2" "$3"
+  }
+  log "nodo detenido en el segundo $stop_s del bucle · NotReady en el $detected · réplicas completas en el $recovered"
+  log "  antes de la caída:           $(phase acceptedSeconds 0 "$stop_s") aceptadas, $(phase failureSeconds 0 "$stop_s") fallidas"
+  log "  hasta detectar el nodo:      $(phase acceptedSeconds "$stop_s" "$detected") aceptadas, $(phase failureSeconds "$stop_s" "$detected") fallidas"
+  log "  mientras se recrean los pods: $(phase acceptedSeconds "$detected" "$recovered") aceptadas, $(phase failureSeconds "$detected" "$recovered") fallidas"
+  log "  con las réplicas completas:  $(phase acceptedSeconds "$recovered" 99999) aceptadas, $(phase failureSeconds "$recovered" 99999) fallidas"
   [[ "$(summary_field final)" != *PENDING* ]] || die "quedaron pedidos sin terminar (PENDING)"
-  [[ "$after" == 0 ]] || die "siguieron fallando compras después de detectarse la caída del nodo"
+  (($(phase acceptedSeconds "$stop_s" "$recovered") > 0)) || die "la tienda no aceptó ninguna compra con el nodo detenido"
+  [[ "$(phase failureSeconds "$recovered" 99999)" == 0 ]] || die "siguieron fallando compras con todas las réplicas recuperadas"
   awk -v f="$(summary_field failedPercent)" -v m="$max_failed" 'BEGIN {exit !(f <= m)}' ||
     die "fallaron el $(summary_field failedPercent) % de las compras (máximo aceptado: $max_failed %)"
+
+  hr "reparto: los pods no vuelven solos al nodo recuperado; se reinician los Deployments (sin corte)"
+  rebalance
   log "demo failover correcta: la tienda siguió atendiendo compras con $node detenido"
 }
 

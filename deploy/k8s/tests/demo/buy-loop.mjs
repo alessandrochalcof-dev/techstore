@@ -41,6 +41,7 @@ if (catalog.status !== 200) throw new Error(`GET /products → ${catalog.status}
 const productIds = catalog.body.items.map((p) => p.id);
 
 const orders = []; // ids de los pedidos aceptados (201)
+const acceptedAt = []; // segundo del bucle en que se aceptó cada uno
 const failures = []; // { at, reason }
 let sent = 0;
 let refreshing;
@@ -54,7 +55,11 @@ async function buy() {
       token,
       body: { items: [{ productId, quantity: 1 }], paymentToken: PAYMENT_TOKEN },
     });
-    if (res.status === 201) return void orders.push(res.body.id);
+    if (res.status === 201) {
+      orders.push(res.body.id);
+      acceptedAt.push(seconds());
+      return;
+    }
     const detail = typeof res.body.message === 'string' ? ` (${res.body.message})` : '';
     failures.push({ at: seconds(), reason: `HTTP ${res.status}${detail}` });
     // Token caducado: se renueva una vez para las siguientes compras (esta ya cuenta como fallo).
@@ -116,6 +121,7 @@ const summary = {
   firstFailureAt: failures[0]?.at ?? null,
   lastFailureAt: failures.at(-1)?.at ?? null,
   failureSeconds: failures.map((f) => f.at),
+  acceptedSeconds: acceptedAt,
   reasons,
   final,
 };
