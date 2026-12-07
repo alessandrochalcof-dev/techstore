@@ -1,0 +1,560 @@
+{
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "techstore.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "inventory.order-created",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.order-created.dlq"
+      }
+    },
+    {
+      "name": "inventory.order-created.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "inventory.order-created.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.order-created"
+      }
+    },
+    {
+      "name": "inventory.order-created.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.order-created"
+      }
+    },
+    {
+      "name": "inventory.order-created.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.order-created"
+      }
+    },
+    {
+      "name": "inventory.payment-approved",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-approved.dlq"
+      }
+    },
+    {
+      "name": "inventory.payment-approved.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "inventory.payment-approved.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-approved"
+      }
+    },
+    {
+      "name": "inventory.payment-approved.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-approved"
+      }
+    },
+    {
+      "name": "inventory.payment-approved.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-approved"
+      }
+    },
+    {
+      "name": "inventory.payment-failed",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-failed.dlq"
+      }
+    },
+    {
+      "name": "inventory.payment-failed.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "inventory.payment-failed.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-failed"
+      }
+    },
+    {
+      "name": "inventory.payment-failed.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-failed"
+      }
+    },
+    {
+      "name": "inventory.payment-failed.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.payment-failed"
+      }
+    },
+    {
+      "name": "order.stock-failed",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.stock-failed.dlq"
+      }
+    },
+    {
+      "name": "order.stock-failed.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "order.stock-failed.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.stock-failed"
+      }
+    },
+    {
+      "name": "order.stock-failed.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.stock-failed"
+      }
+    },
+    {
+      "name": "order.stock-failed.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.stock-failed"
+      }
+    },
+    {
+      "name": "order.payment-approved",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-approved.dlq"
+      }
+    },
+    {
+      "name": "order.payment-approved.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "order.payment-approved.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-approved"
+      }
+    },
+    {
+      "name": "order.payment-approved.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-approved"
+      }
+    },
+    {
+      "name": "order.payment-approved.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-approved"
+      }
+    },
+    {
+      "name": "order.payment-failed",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-failed.dlq"
+      }
+    },
+    {
+      "name": "order.payment-failed.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "order.payment-failed.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-failed"
+      }
+    },
+    {
+      "name": "order.payment-failed.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-failed"
+      }
+    },
+    {
+      "name": "order.payment-failed.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.payment-failed"
+      }
+    },
+    {
+      "name": "payment.order-created",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.order-created.dlq"
+      }
+    },
+    {
+      "name": "payment.order-created.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "payment.order-created.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.order-created"
+      }
+    },
+    {
+      "name": "payment.order-created.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.order-created"
+      }
+    },
+    {
+      "name": "payment.order-created.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.order-created"
+      }
+    },
+    {
+      "name": "payment.stock-reserved",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.stock-reserved.dlq"
+      }
+    },
+    {
+      "name": "payment.stock-reserved.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "payment.stock-reserved.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.stock-reserved"
+      }
+    },
+    {
+      "name": "payment.stock-reserved.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.stock-reserved"
+      }
+    },
+    {
+      "name": "payment.stock-reserved.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "payment.stock-reserved"
+      }
+    },
+    {
+      "name": "notification.email",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "notification.email.dlq"
+      }
+    },
+    {
+      "name": "notification.email.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "notification.email.retry.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "notification.email"
+      }
+    },
+    {
+      "name": "notification.email.retry.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "notification.email"
+      }
+    },
+    {
+      "name": "notification.email.retry.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 25000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "notification.email"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "inventory.order-created",
+      "destination_type": "queue",
+      "routing_key": "order.created",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "inventory.payment-approved",
+      "destination_type": "queue",
+      "routing_key": "payment.approved",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "inventory.payment-failed",
+      "destination_type": "queue",
+      "routing_key": "payment.failed",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "order.stock-failed",
+      "destination_type": "queue",
+      "routing_key": "stock.failed",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "order.payment-approved",
+      "destination_type": "queue",
+      "routing_key": "payment.approved",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "order.payment-failed",
+      "destination_type": "queue",
+      "routing_key": "payment.failed",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "payment.order-created",
+      "destination_type": "queue",
+      "routing_key": "order.created",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "payment.stock-reserved",
+      "destination_type": "queue",
+      "routing_key": "stock.reserved",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "notification.email",
+      "destination_type": "queue",
+      "routing_key": "order.created",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "notification.email",
+      "destination_type": "queue",
+      "routing_key": "order.confirmed",
+      "arguments": {}
+    },
+    {
+      "source": "techstore.events",
+      "vhost": "/",
+      "destination": "notification.email",
+      "destination_type": "queue",
+      "routing_key": "order.cancelled",
+      "arguments": {}
+    }
+  ]
+}

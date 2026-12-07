@@ -1,4 +1,4 @@
-// Comando catalog: `serve` (por defecto), `seed` y `healthcheck` (para el HEALTHCHECK de Docker).
+// Comando catalog: `serve` (por defecto), `seed`, `migrate` y `healthcheck` (para el HEALTHCHECK de Docker).
 package main
 
 import (
@@ -33,6 +33,9 @@ func main() {
 	if cmd == "healthcheck" {
 		os.Exit(healthcheck())
 	}
+	if cmd == "migrate" {
+		os.Exit(runMigrate())
+	}
 
 	cfg, err := config.Load()
 	log := newLogger(cfg.LogLevel)
@@ -49,12 +52,28 @@ func main() {
 	case "seed":
 		err = runSeed(ctx, cfg, log)
 	default:
-		err = fmt.Errorf("comando desconocido %q (usa serve, seed o healthcheck)", cmd)
+		err = fmt.Errorf("comando desconocido %q (usa serve, seed, migrate o healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Error("terminado con error", "error", err)
 		os.Exit(1)
 	}
+}
+
+// runMigrate aplica las migraciones pendientes y termina (Job de Kubernetes). Solo necesita
+// las variables de la base de datos.
+func runMigrate() int {
+	log := newLogger(os.Getenv("LOG_LEVEL"))
+	url, err := config.DatabaseURLFromEnv()
+	if err == nil {
+		err = database.Migrate(url)
+	}
+	if err != nil {
+		log.Error("migraciones fallidas", "error", err)
+		return 1
+	}
+	log.Info("migraciones aplicadas")
+	return 0
 }
 
 func newLogger(level string) *slog.Logger {
@@ -82,8 +101,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		defer cancel()
 		_ = shutdownTracing(sctx)
 	}()
-	if err := database.Migrate(cfg.DatabaseURL); err != nil {
-		return err
+	if cfg.MigrateOnStart {
+		if err := database.Migrate(cfg.DatabaseURL); err != nil {
+			return err
+		}
 	}
 	db, err := database.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {

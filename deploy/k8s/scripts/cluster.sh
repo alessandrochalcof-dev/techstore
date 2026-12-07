@@ -15,8 +15,6 @@ wait_until() { # wait_until <segundos> <descripción> <comando…>
 up() {
   need docker k3d kubectl
   docker info >/dev/null 2>&1 || die "Docker no responde: abre Docker Desktop"
-  [[ -d "deploy/k8s/overlays/$OVERLAY" ]] || die "overlay desconocido: $OVERLAY (dev o lite)"
-
   if cluster_exists; then
     log "el clúster '$CLUSTER' ya existe: se arranca si estaba detenido"
     k3d cluster start "$CLUSTER" >/dev/null
@@ -59,14 +57,14 @@ up() {
   k -n kube-system rollout status deploy/metrics-server --timeout=180s >/dev/null
   wait_until 180 "kubectl top nodes" k top nodes
 
-  log "aplicando namespaces (overlay $OVERLAY)"
-  k apply -k "deploy/k8s/overlays/$OVERLAY"
+  log "aplicando namespaces"
+  k apply -f deploy/k8s/base/namespaces.yaml
 
   k get nodes -o wide
   k top nodes
   log "listo. Contexto kubectl: $CTX"
   log "entrada pública: $K8S_PUBLIC_URL (HTTP $HTTP_PORT → HTTPS) · Keycloak: $K8S_KEYCLOAK_URL"
-  log "siguiente: make k8s-build"
+  log "siguiente: make k8s-build y make k8s-deploy"
 }
 
 down() {

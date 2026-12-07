@@ -17,8 +17,10 @@ type Config struct {
 	TLSCert     string
 	TLSKey      string
 	DatabaseURL string
-	RedisAddr   string
-	RedisPass   string
+	// Aplicar migraciones al arrancar (DB_MIGRATIONS_RUN, true por defecto).
+	MigrateOnStart bool
+	RedisAddr      string
+	RedisPass      string
 	// Validación de tokens de Keycloak (KEYCLOAK_JWKS_URL, KEYCLOAK_ISSUER, KEYCLOAK_AUDIENCE).
 	Auth     authgo.Config
 	CacheTTL time.Duration
@@ -43,20 +45,28 @@ func Load() (Config, error) {
 	}
 	c.CacheTTL = time.Duration(ttl) * time.Second
 
-	c.DatabaseURL = os.Getenv("DATABASE_URL")
-	if c.DatabaseURL == "" {
-		host, user, pass, name := os.Getenv("DB_HOST"), os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_NAME")
-		if host == "" || user == "" || pass == "" || name == "" {
-			return c, fmt.Errorf("faltan DATABASE_URL o DB_HOST/DB_USER/DB_PASSWORD/DB_NAME")
-		}
-		if c.DatabaseURL, err = postgresURL(user, pass, host, getenv("DB_PORT", "5432"), name); err != nil {
-			return c, err
-		}
+	if c.DatabaseURL, err = DatabaseURLFromEnv(); err != nil {
+		return c, err
 	}
+	// En Kubernetes las migraciones las aplica un Job (comando `migrate`) antes de desplegar.
+	c.MigrateOnStart = os.Getenv("DB_MIGRATIONS_RUN") != "false"
 	if c.Auth, err = authgo.ConfigFromEnv(); err != nil {
 		return c, err
 	}
 	return c, nil
+}
+
+// DatabaseURLFromEnv devuelve la URL de PostgreSQL (DATABASE_URL o DB_HOST/DB_USER/DB_PASSWORD/
+// DB_NAME). Es lo único que necesita el comando `migrate`.
+func DatabaseURLFromEnv() (string, error) {
+	if u := os.Getenv("DATABASE_URL"); u != "" {
+		return u, nil
+	}
+	host, user, pass, name := os.Getenv("DB_HOST"), os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_NAME")
+	if host == "" || user == "" || pass == "" || name == "" {
+		return "", fmt.Errorf("faltan DATABASE_URL o DB_HOST/DB_USER/DB_PASSWORD/DB_NAME")
+	}
+	return postgresURL(user, pass, host, getenv("DB_PORT", "5432"), name)
 }
 
 func getenv(key, def string) string {

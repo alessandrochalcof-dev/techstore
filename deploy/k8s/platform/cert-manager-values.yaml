@@ -1,0 +1,21 @@
+# Valores del chart de cert-manager (Helm). Versión fijada en deploy/k8s/scripts/lib.sh.
+crds:
+  enabled: true
+resources:
+  requests: { cpu: 20m, memory: 64Mi }
+  limits: { cpu: 200m, memory: 192Mi }
+webhook:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 96Mi }
+cainjector:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 192Mi }
+startupapicheck:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 96Mi }
+# Las métricas se conectan con kube-prometheus-stack en el paso de observabilidad.
+prometheus:
+  enabled: false

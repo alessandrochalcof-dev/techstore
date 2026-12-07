@@ -1,4 +1,4 @@
-// Comando inventory: `serve` (gRPC + consumer + /health), `seed` y `healthcheck`.
+// Comando inventory: `serve` (gRPC + consumer + /health), `seed`, `migrate` y `healthcheck`.
 package main
 
 import (
@@ -41,6 +41,9 @@ func main() {
 	if cmd == "healthcheck" {
 		os.Exit(healthcheck())
 	}
+	if cmd == "migrate" {
+		os.Exit(runMigrate())
+	}
 	cfg, err := config.Load()
 	log := logx.New(cfg.LogLevel, "inventory")
 	if err != nil {
@@ -56,7 +59,7 @@ func main() {
 	case "seed":
 		err = runSeed(ctx, cfg, log)
 	default:
-		err = fmt.Errorf("comando desconocido %q (usa serve, seed o healthcheck)", cmd)
+		err = fmt.Errorf("comando desconocido %q (usa serve, seed, migrate o healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Error("terminado con error", "error", err)
@@ -64,9 +67,27 @@ func main() {
 	}
 }
 
-func openDB(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
-	if err := database.Migrate(cfg.DatabaseURL); err != nil {
-		return nil, err
+// runMigrate aplica las migraciones pendientes y termina (Job de Kubernetes). Solo necesita
+// las variables de la base de datos.
+func runMigrate() int {
+	log := logx.New(os.Getenv("LOG_LEVEL"), "inventory")
+	url, err := config.DatabaseURLFromEnv()
+	if err == nil {
+		err = database.Migrate(url)
+	}
+	if err != nil {
+		log.Error("migraciones fallidas", "error", err)
+		return 1
+	}
+	log.Info("migraciones aplicadas")
+	return 0
+}
+
+func openDB(ctx context.Context, cfg config.Config, migrate bool) (*pgxpool.Pool, error) {
+	if migrate {
+		if err := database.Migrate(cfg.DatabaseURL); err != nil {
+			return nil, err
+		}
 	}
 	return database.Connect(ctx, cfg.DatabaseURL)
 }
@@ -83,7 +104,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}()
 	metrics := observability.NewMetrics("inventory")
 
-	db, err := openDB(ctx, cfg)
+	db, err := openDB(ctx, cfg, cfg.MigrateOnStart)
 	if err != nil {
 		return err
 	}
@@ -197,7 +218,7 @@ func httpHandler(db *pgxpool.Pool, bus *events.Bus, metrics *observability.Metri
 }
 
 func runSeed(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	db, err := openDB(ctx, cfg)
+	db, err := openDB(ctx, cfg, true)
 	if err != nil {
 		return err
 	}

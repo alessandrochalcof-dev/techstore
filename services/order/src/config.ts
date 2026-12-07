@@ -16,6 +16,8 @@ export interface AppConfig {
     password: string;
     name: string;
     ssl?: false | PostgresSsl;
+    /** Aplicar migraciones al arrancar (DB_MIGRATIONS_RUN; en Kubernetes las aplica un Job). */
+    migrationsRun?: boolean;
   };
   auth: KeycloakAuthOptions;
   messaging: MessagingOptions;
@@ -31,17 +33,23 @@ function required(env: NodeJS.ProcessEnv, key: string): string {
   return value;
 }
 
+/** Conexión a PostgreSQL: lo único que necesita el comando de migraciones (`dist/migrate.js`). */
+export function loadDbConfig(env: NodeJS.ProcessEnv = process.env): AppConfig['db'] {
+  return {
+    host: required(env, 'DB_HOST'),
+    port: Number(env.DB_PORT ?? 5432),
+    user: required(env, 'DB_USER'),
+    password: required(env, 'DB_PASSWORD'),
+    name: required(env, 'DB_NAME'),
+    ssl: postgresSslFromEnv(env),
+    migrationsRun: env.DB_MIGRATIONS_RUN !== 'false',
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     port: Number(env.PORT ?? 3000),
-    db: {
-      host: required(env, 'DB_HOST'),
-      port: Number(env.DB_PORT ?? 5432),
-      user: required(env, 'DB_USER'),
-      password: required(env, 'DB_PASSWORD'),
-      name: required(env, 'DB_NAME'),
-      ssl: postgresSslFromEnv(env),
-    },
+    db: loadDbConfig(env),
     auth: keycloakAuthOptionsFromEnv(env),
     messaging: messagingOptionsFromEnv(env, true),
     inventoryGrpcUrl: required(env, 'INVENTORY_GRPC_URL'),

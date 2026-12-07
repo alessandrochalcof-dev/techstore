@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-data-test
 
 .env:
 	cp .env.example .env
@@ -128,3 +128,12 @@ k8s-build:
 # Comprueba que el CNI aplica NetworkPolicies (namespace desechable netpol-test).
 k8s-netpol-test:
 	bash deploy/k8s/scripts/netpol-check.sh
+
+# Instala cert-manager, genera los Secrets que falten y aplica el overlay con el tag del último
+# k8s-build. Espera a los pods de techstore-data y a los Jobs de migración. Idempotente.
+k8s-deploy:
+	bash deploy/k8s/scripts/deploy.sh
+
+# Capa de datos: TLS verificado (y rechazo sin la CA correcta), bases, migraciones y topología.
+k8s-data-test:
+	bash deploy/k8s/scripts/data-check.sh

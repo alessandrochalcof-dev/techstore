@@ -2,7 +2,7 @@
 
 Docker Compose sigue siendo el entorno de desarrollo; Kubernetes es el destino de despliegue.
 Este documento cubre el clúster local, la estructura de manifiestos y las imágenes. Los
-manifiestos de cada componente se añaden en los pasos siguientes.
+capa de datos y mensajería. Los demás componentes se añaden en los pasos siguientes.
 
 ## Requisitos
 
@@ -23,13 +23,15 @@ detiene y dice qué contenedor lo usa.
 
 ## Comandos
 
-| Comando                | Qué hace                                                                                                                                             |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make k8s-up`          | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca. |
-| `make k8s-build`       | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                            |
-| `make k8s-status`      | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                    |
-| `make k8s-netpol-test` | Comprueba que el CNI aplica NetworkPolicies.                                                                                                         |
-| `make k8s-down`        | Elimina el clúster y sus volúmenes.                                                                                                                  |
+| Comando                | Qué hace                                                                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make k8s-up`          | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca.                    |
+| `make k8s-build`       | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                                               |
+| `make k8s-deploy`      | Instala cert-manager, genera los Secrets que falten y aplica el overlay con el tag del último build. Espera a los pods de datos y a los Jobs de migración. Idempotente. |
+| `make k8s-data-test`   | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                            |
+| `make k8s-status`      | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                                       |
+| `make k8s-netpol-test` | Comprueba que el CNI aplica NetworkPolicies.                                                                                                                            |
+| `make k8s-down`        | Elimina el clúster y sus volúmenes.                                                                                                                                     |
 
 Variables (en `.env` o en la línea de comandos):
 
@@ -87,11 +89,14 @@ aparece en `ipconfig`.
 
 ```
 deploy/k8s/
-  base/                 namespaces (y, en los pasos siguientes, los manifiestos comunes)
+  base/                 namespaces
+  base/data/            PostgreSQL, RabbitMQ, Redis, certificados y Jobs de migración
+  platform/             valores de Helm de cert-manager y el ClusterIssuer
+  secrets/              plantillas de los Secrets (sin valores)
   overlays/dev/         réplicas y observabilidad completas
   overlays/lite/        réplicas en 1, sin kube-prometheus-stack, Jaeger ni cAdvisor
-  scripts/              cluster.sh, build.sh, netpol-check.sh, lib.sh
-  tests/netpol/         prueba de NetworkPolicies
+  scripts/              cluster.sh, build.sh, deploy.sh, data-check.sh, netpol-check.sh, lib.sh
+  tests/                manifiestos de las pruebas (netpol, data)
   VERSION               versión del despliegue (primera parte del tag de las imágenes)
 ```
 
@@ -117,7 +122,8 @@ para `catalog`, `inventory`, `order`, `payment`, `notification`, `shell`, `mfe-c
   registro. Así un pod puede reprogramarse en cualquier nodo sin descargar nada. El script
   comprueba que cada nodo tenga las 9 imágenes con ese tag.
 - **Registro del build**: el tag y las URLs usadas quedan en `deploy/k8s/.build/images.env`
-  (ignorado por git); el despliegue lo leerá para fijar el tag en los manifiestos.
+  (ignorado por git); `make k8s-deploy` lo lee y fija el tag con el transformador `images` de
+  Kustomize. En el repo los manifiestos llevan el tag `0.0.0-unset`, que no existe.
 - Los frontends llevan `PUBLIC_HOST` dentro del bundle: si lo cambias, repite `make k8s-build`.
 
 El primer build tarda unos 6 minutos en este equipo; los siguientes aprovechan la caché de Docker.
@@ -148,3 +154,112 @@ terminar. Resultado en este clúster, con los tres pods en nodos distintos:
 
 Las reglas tardan unos segundos en programarse en cada nodo, así que la prueba reintenta hasta
 60 s antes de fallar.
+
+## Certificados (cert-manager)
+
+`make k8s-deploy` instala cert-manager con Helm (versión fijada, valores en
+`deploy/k8s/platform/cert-manager-values.yaml`) y crea el ClusterIssuer `techstore-ca`, que firma
+con la CA de desarrollo de `infra/certs`, la misma de Compose. Si la CA no existe, la genera con
+`infra/certs/generate.sh`. La llave de la CA se carga como Secret en el namespace `cert-manager`;
+su certificado público queda como ConfigMap `techstore-ca` en cada namespace de TechStore para
+que los clientes validen a los servidores.
+
+Cada componente declara un `Certificate` y recibe un Secret con `tls.crt`, `tls.key` y `ca.crt`.
+Los certificados duran un año; PostgreSQL y RabbitMQ leen el suyo al arrancar, así que tras una
+renovación hay que reiniciar el pod.
+
+## Secrets
+
+| Secret (namespace `techstore-data`) | Contenido                                                   |
+| ----------------------------------- | ----------------------------------------------------------- |
+| `postgres-credentials`              | Usuario y contraseña de PostgreSQL                          |
+| `rabbitmq-credentials`              | Usuario y contraseña de RabbitMQ (para los clientes)        |
+| `rabbitmq-definitions-users`        | Usuario con el hash de la contraseña (lo importa el broker) |
+| `redis-credentials`                 | Contraseña de Redis                                         |
+
+- Las contraseñas se generan con `openssl rand` la primera vez; en los despliegues siguientes
+  se conservan, porque los datos del volumen ya dependen de ellas.
+- En el repo solo hay plantillas (`deploy/k8s/secrets/*.yaml.tpl`). El script sustituye los
+  marcadores en memoria y envía el resultado a `kubectl apply` por la entrada estándar: los
+  valores no se escriben en disco, no van en argumentos de comandos y no aparecen en los logs.
+- No se usa `.env`: las credenciales del clúster son independientes de las de Compose.
+- Para rotarlas hay que recrear el volumen del componente (o el clúster con `make k8s-down`):
+  PostgreSQL y RabbitMQ solo aplican el usuario inicial sobre un volumen vacío.
+
+## Datos y mensajería
+
+Todo vive en `techstore-data`. Cada componente es un StatefulSet de una réplica con su volumen
+(`local-path`), requests y limits, sin root, sin capacidades y sin token de ServiceAccount.
+
+| Componente | Imagen                            | Volumen | Requests → limits        | Puertos                              |
+| ---------- | --------------------------------- | ------- | ------------------------ | ------------------------------------ |
+| PostgreSQL | `postgres:16-alpine`              | 2Gi     | 100m/256Mi → 1 CPU/512Mi | 5432 (solo TLS)                      |
+| RabbitMQ   | `rabbitmq:3.13-management-alpine` | 1Gi     | 100m/256Mi → 1 CPU/512Mi | 5671 (amqps), 15691 (métricas HTTPS) |
+| Redis      | `redis:7-alpine`                  | 1Gi     | 50m/64Mi → 500m/256Mi    | 6379                                 |
+
+Nombres de servicio: `postgres`, `rabbitmq` y `redis` dentro del namespace;
+`<nombre>.techstore-data.svc.cluster.local` desde los demás. Ambas formas están en los
+certificados.
+
+- **PostgreSQL**: crea `keycloak_db`, `catalog_db`, `orders_db`, `inventory_db` y `payments_db`
+  al inicializar el volumen. TLS obligatorio (`pg_hba`: `hostnossl … reject`) y contraseñas
+  `scram-sha-256`. Las probes usan `pg_isready` por TCP, así que el pod no queda Ready hasta que
+  las bases existen y TLS está activo.
+- **RabbitMQ**: solo `amqps` (5671), sin listener en claro. El usuario, el vhost y la topología
+  se importan al arrancar desde `/etc/rabbitmq/definitions`: el usuario viene del Secret y la
+  topología de `base/data/rabbitmq/10-topology.json` (exchange `techstore.events`, 9 colas de
+  trabajo, 9 DLQ y 27 colas de reintento, con los mismos argumentos que declaran los servicios).
+  No existe el usuario `guest`. Las métricas de Prometheus solo salen por HTTPS (15691). La UI
+  de gestión escucha en loopback: `kubectl -n techstore-data port-forward rabbitmq-0 15672`.
+- **Redis**: con contraseña y persistencia AOF, porque además de caché guarda qué correos ya se
+  enviaron. Sin TLS, igual que en Compose.
+
+Si cambias los tiempos de reintento de un servicio (`RETRY_DELAYS*`), cambia también el TTL de
+sus colas en `10-topology.json`: RabbitMQ rechaza declarar una cola existente con otros argumentos.
+
+### Migraciones
+
+Cuatro Jobs (`migrate-catalog`, `migrate-inventory`, `migrate-order`, `migrate-payment`) usan la
+imagen de cada servicio con un comando nuevo: `migrate` en los de Go y `node dist/migrate.js` en
+los de NestJS. Solo necesitan las variables de la base de datos y se conectan con
+`sslmode=verify-full`. Son idempotentes: golang-migrate y TypeORM registran lo ya aplicado.
+`make k8s-deploy` borra los Jobs anteriores y los vuelve a crear, porque un Job no se puede
+modificar. `keycloak_db` la migra Keycloak al arrancar.
+
+En Kubernetes los servicios arrancarán con `DB_MIGRATIONS_RUN=false`. En Compose no cambia nada:
+la variable vale `true` por defecto y cada servicio migra al arrancar, como antes.
+
+### Limitación: datos fijados a un nodo
+
+Los tres StatefulSets llevan `nodeAffinity` al nodo server (`k3d-techstore-server-0`). Tienen
+una sola réplica y un volumen `local-path`, que es un directorio de ese nodo. Consecuencias:
+
+- Si cae un nodo agent, los datos no se ven afectados.
+- Si cae el nodo server, PostgreSQL, RabbitMQ y Redis quedan Pending y **no se reprograman en
+  otro nodo**: el volumen no puede seguirlos. Vuelven, con sus datos, cuando el nodo regresa.
+- Reiniciar el pod o `k3d cluster stop/start` conserva los datos. `make k8s-down` los borra.
+
+La alta disponibilidad de datos queda fuera del alcance. La mejora natural son operadores con
+réplicas y almacenamiento replicado: CloudNativePG para PostgreSQL, el RabbitMQ Cluster Operator
+(colas quorum) y Redis con Sentinel.
+
+### Comprobación
+
+```bash
+make k8s-data-test
+```
+
+Lanza un pod cliente (`tls-client`) en el namespace y comprueba, entre otras cosas:
+
+| Comprobación                                                     | Resultado esperado   |
+| ---------------------------------------------------------------- | -------------------- |
+| `psql` con `sslmode=verify-full` y la CA de TechStore            | conecta (TLS 1.3)    |
+| `psql` con `verify-full` y una CA ajena con el mismo nombre      | rechazado            |
+| `psql` con `sslmode=disable`                                     | rechazado            |
+| `openssl s_client` a `rabbitmq:5671` validando cadena y nombre   | verifica             |
+| Lo mismo con la CA ajena                                         | rechazado            |
+| Puertos en claro de RabbitMQ (5672 y 15692)                      | cerrados             |
+| Cinco bases y migraciones registradas en las cuatro de servicios | presentes            |
+| Exchange, 45 colas durables y 11 bindings                        | presentes            |
+| Usuario generado de RabbitMQ / usuario `guest`                   | entra / no existe    |
+| Redis con contraseña / sin contraseña                            | responde / rechazado |
