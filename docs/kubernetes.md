@@ -731,3 +731,54 @@ generan de nuevo.
 | Pods temporales | Un pod de `techstore-apps` sin permiso resuelve DNS pero no llega a PostgreSQL, RabbitMQ, Redis, Kong ni Order; un pod con permiso sí llega a PostgreSQL (control); un pod de otro namespace no llega a Kong, WAF, PostgreSQL, Keycloak ni Prometheus; por el Ingress todo responde 200                |
 | Pod Security    | El API server rechaza un pod que corre como root en `techstore-apps`                                                                                                                                                                                                                                   |
 | Secrets         | Nada sensible versionado; ningún valor secreto en logs ni en el repo                                                                                                                                                                                                                                   |
+
+### Escaneo de imágenes (Trivy)
+
+`make k8s-scan` escanea con Trivy (contenedor fijado por versión y digest, `TRIVY_IMAGE` en
+`deploy/k8s/scripts/lib.sh`) las nueve imágenes propias del último `make k8s-build` y las de
+terceros que usan los manifiestos, y deja los informes JSON y un resumen en
+`deploy/k8s/.build/trivy/resumen.md`. Solo cuenta severidades HIGH y CRITICAL. Falla si una imagen
+propia tiene un CRITICAL con versión corregida (`K8S_SCAN_FAIL_ON=none` lo desactiva); las de
+terceros se informan sin fallar. En CI lo ejecuta el job `scan`, que publica el resumen como
+artefacto.
+
+Hallazgos del 2026-12-07 (entre paréntesis, los que ya tienen arreglo publicado):
+
+| Imagen                                          | CRITICAL | HIGH    | Origen principal                                                 |
+| ----------------------------------------------- | -------- | ------- | ---------------------------------------------------------------- |
+| `techstore/*` (9 imágenes propias)              | 0        | 0       | —                                                                |
+| `keycloak/keycloak:26.4.7`                      | 9 (9)    | 92 (91) | OpenJDK 21, Netty, BouncyCastle, FreeMarker, `keycloak-services` |
+| `alpine/kubectl:1.35.0`                         | 4 (4)    | 84 (84) | OpenSSL, brotli, curl y la stdlib de Go 1.25.5                   |
+| `rabbitmq:3.13-management-alpine`               | 2 (2)    | 81 (81) | OpenSSL 3.5.4, expat, Python 3.12                                |
+| `postgres:16-alpine`                            | 1 (1)    | 39 (39) | stdlib de Go de `gosu`, libxml2, OpenSSL                         |
+| `prometheuscommunity/postgres-exporter:v0.17.1` | 1 (1)    | 47 (47) | stdlib de Go 1.23.6, `golang.org/x/*`                            |
+| `nginx/nginx-prometheus-exporter:1.4.2`         | 1 (1)    | 45 (45) | stdlib de Go 1.24.2, `golang.org/x/*`                            |
+| `oliver006/redis_exporter:v1.74.0`              | 1 (1)    | 26 (26) | stdlib de Go 1.24.4                                              |
+| `node:22-alpine` (solo etapa de build)          | 1 (1)    | 32 (32) | dependencias de npm (`cross-spawn`, `tar`, `pacote`)             |
+| `owasp/modsecurity-crs:nginx-alpine`            | 0        | 9 (9)   | OpenSSL, busybox                                                 |
+| `redis:7-alpine`                                | 0        | 7 (7)   | OpenSSL, busybox                                                 |
+| `kong:3.9`                                      | 0        | 0       | —                                                                |
+
+**Imágenes propias.** El primer escaneo dio 1 CRITICAL y 32 HIGH en las tres imágenes NestJS (todo
+en las dependencias del propio npm que trae `node:22-alpine`) y 3 CRITICAL y 77 HIGH en las cuatro
+SPA (paquetes Alpine de `nginx:1.27-alpine`: OpenSSL, brotli, curl, libxml2). Se corrigió en los
+Dockerfiles: la etapa final de NestJS borra npm, npx, corepack y yarn (no se usan en ejecución) y
+ambas ejecutan `apk upgrade --no-cache`. Las imágenes Go ya salían limpias (base distroless).
+
+**Imágenes de terceros.** No se han cambiado: subir de versión afecta también a Compose y debe
+acordarse. Por orden de prioridad:
+
+1. **Keycloak 26.4.7 → 26.4.15 o superior** (misma rama): corrige los CRITICAL de
+   `keycloak-services`, Netty y el JDK. Es el componente más expuesto, porque su login se publica.
+2. **RabbitMQ 3.13 → una rama con soporte** (3.13 ya no recibe imágenes nuevas): sus CRITICAL son de
+   OpenSSL. Solo es alcanzable desde los servicios, por TLS y con NetworkPolicy.
+3. **Exporters y `alpine/kubectl`**: versiones más recientes compiladas con Go ≥ 1.24.13. Los
+   exporters solo los alcanza Prometheus y `kubectl` corre en Jobs cortos sin puertos abiertos.
+4. **`postgres:16-alpine`, `redis:7-alpine` y `owasp/modsecurity-crs:nginx-alpine`**: basta volver a
+   descargar el tag (son tags móviles que ya publican los paquetes corregidos); conviene fijarlos
+   por digest para que el escaneo sea reproducible. El CRITICAL de Postgres está en `gosu`, que
+   solo se ejecuta al arrancar el contenedor.
+5. **`node:22-alpine`** solo se usa para compilar; sus hallazgos no llegan a la imagen final.
+
+Las NetworkPolicies y el nivel `restricted` reducen el alcance de estos hallazgos (ningún
+componente con CRITICAL es accesible desde fuera salvo Keycloak), pero no los sustituyen.
