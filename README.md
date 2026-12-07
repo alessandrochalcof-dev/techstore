@@ -470,7 +470,7 @@ define `CheckStock`, `ReserveStock` y `ReleaseStock`.
 
 Compose es el entorno de desarrollo; Kubernetes, el destino de despliegue. Con el stack de
 Compose abajo (`make down`): `make k8s-up` crea el clúster local de 3 nodos, `make k8s-build`
-construye e importa las imágenes, `make k8s-deploy` despliega (por ahora, datos y mensajería) y
+construye e importa las imágenes, `make k8s-deploy` despliega (por ahora datos, Keycloak, Kong, WAF e Ingress) y
 `make k8s-status` resume su estado. Requisitos, variables
 (`PUBLIC_HOST`, modo LAN) y pruebas en [docs/kubernetes.md](docs/kubernetes.md).
 

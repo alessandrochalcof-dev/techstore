@@ -1,0 +1,24 @@
+# Borde (namespace techstore-edge): WAF y entrada por el Ingress de k3s (Traefik).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - certificates.yaml
+  - waf.yaml
+  - ingress.yaml
+
+configMapGenerator:
+  # Plantilla de nginx y reglas de ModSecurity: las mismas de Compose.
+  - name: waf-config
+    namespace: techstore-edge
+    files:
+      - default.conf.template=../../../../infra/waf/default.conf.template
+      - REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf=../../../../infra/waf/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+  # URLs públicas. Valores por defecto para PUBLIC_HOST=localhost; `make k8s-deploy` los reemplaza
+  # (behavior: merge) con los de PUBLIC_HOST y los puertos configurados.
+  - name: techstore-public
+    namespace: techstore-edge
+    literals:
+      - PUBLIC_URL=https://localhost
+      - KEYCLOAK_PUBLIC_URL=https://localhost:8180
+      - KEYCLOAK_ISSUER=https://localhost:8180/realms/techstore

@@ -5,6 +5,9 @@ kind: Kustomization
 resources:
   - namespaces.yaml
   - data
+  - identity
+  - apps
+  - edge
 
 labels:
   - pairs:

@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-data-test
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-data-test k8s-edge-test
 
 .env:
 	cp .env.example .env
@@ -129,11 +129,17 @@ k8s-build:
 k8s-netpol-test:
 	bash deploy/k8s/scripts/netpol-check.sh
 
-# Instala cert-manager, genera los Secrets que falten y aplica el overlay con el tag del último
-# k8s-build. Espera a los pods de techstore-data y a los Jobs de migración. Idempotente.
+# Instala cert-manager, ajusta Traefik, genera los Secrets que falten y aplica el overlay con el
+# tag del último k8s-build y las URLs de PUBLIC_HOST. Espera a datos, migraciones, Keycloak,
+# Kong y WAF. Idempotente.
 k8s-deploy:
 	bash deploy/k8s/scripts/deploy.sh
 
 # Capa de datos: TLS verificado (y rechazo sin la CA correcta), bases, migraciones y topología.
 k8s-data-test:
 	bash deploy/k8s/scripts/data-check.sh
+
+# Entrada por el Ingress: redirección a HTTPS, cabeceras, login PKCE en Keycloak, `iss`, 401 sin
+# token y 403 del WAF ante SQLi/XSS.
+k8s-edge-test:
+	bash deploy/k8s/scripts/edge-check.sh

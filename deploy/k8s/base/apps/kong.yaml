@@ -1,0 +1,173 @@
+# Alias de Keycloak en este namespace: gateway/kong.yml y el script de la clave pública usan el
+# nombre corto `keycloak`, que es además el que valida el certificado.
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: techstore-apps
+spec:
+  type: ExternalName
+  externalName: keycloak.techstore-identity.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong
+  namespace: techstore-apps
+spec:
+  selector:
+    app.kubernetes.io/name: kong
+  ports:
+    - name: proxy
+      port: 8000
+      targetPort: proxy
+    - name: grpc
+      port: 9080
+      targetPort: grpc
+    - name: status
+      port: 8100
+      targetPort: status
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong
+  namespace: techstore-apps
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kong
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kong
+        app.kubernetes.io/component: api-gateway
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      containers:
+        - name: kong
+          image: kong:3.9
+          env:
+            - name: KONG_DATABASE
+              value: 'off'
+            # Configuración ya completa (clave pública del realm y CA): la publica el Job kong-config.
+            - name: KONG_DECLARATIVE_CONFIG
+              value: /kong/declarative/kong.yml
+            - name: KONG_PREFIX
+              value: /kong_prefix
+            - name: KONG_NGINX_WORKER_PROCESSES
+              value: '2'
+            # Proxy solo con TLS: REST en 8000 y gRPC (HTTP/2) en 9080.
+            - name: KONG_PROXY_LISTEN
+              value: 0.0.0.0:8000 ssl, 0.0.0.0:9080 http2 ssl
+            - name: KONG_SSL_CERT
+              value: /etc/techstore/tls/server.crt
+            - name: KONG_SSL_CERT_KEY
+              value: /etc/techstore/tls/server.key
+            - name: KONG_SSL_PROTOCOLS
+              value: TLSv1.2 TLSv1.3
+            # Admin API solo en loopback: la configuración es declarativa.
+            - name: KONG_ADMIN_LISTEN
+              value: 127.0.0.1:8001
+            - name: KONG_NGINX_PROXY_GRPC_SSL_VERIFY
+              value: 'on'
+            - name: KONG_NGINX_PROXY_GRPC_SSL_TRUSTED_CERTIFICATE
+              value: /etc/techstore/tls/ca.crt
+            - name: KONG_NGINX_PROXY_GRPC_SSL_SERVER_NAME
+              value: 'on'
+            - name: KONG_NGINX_PROXY_GRPC_SSL_NAME
+              value: inventory
+            # Status API (salud y métricas) por HTTPS, solo dentro del clúster.
+            - name: KONG_STATUS_LISTEN
+              value: 0.0.0.0:8100 ssl
+            - name: KONG_STATUS_SSL_CERT
+              value: /etc/techstore/tls/server.crt
+            - name: KONG_STATUS_SSL_CERT_KEY
+              value: /etc/techstore/tls/server.key
+            - name: KONG_PROXY_ERROR_LOG
+              value: /dev/stderr
+            - name: KONG_ADMIN_ACCESS_LOG
+              value: 'off'
+            - name: KONG_ADMIN_ERROR_LOG
+              value: /dev/stderr
+            - name: KONG_LOG_LEVEL
+              value: notice
+            - name: KONG_TRUSTED_IPS
+              value: 0.0.0.0/0,::/0
+            # DNS: solo registros A y CNAME (sin SRV) y el TTL que anuncia CoreDNS. El TTL de 5 s de
+            # Compose no hace falta (la IP de un Service no cambia) y aquí costaba varios segundos
+            # cada vez que caducaba la caché, por la lista de dominios de búsqueda del pod.
+            - name: KONG_DNS_ORDER
+              value: LAST,A,CNAME
+            - name: KONG_TRACING_INSTRUMENTATIONS
+              value: request,balancer
+            - name: KONG_TRACING_SAMPLING_RATE
+              value: '1.0'
+            # Logs de acceso en JSON con el plugin file-log.
+            - name: KONG_PROXY_ACCESS_LOG
+              value: 'off'
+          ports:
+            - name: proxy
+              containerPort: 8000
+            - name: grpc
+              containerPort: 9080
+            - name: status
+              containerPort: 8100
+          startupProbe:
+            httpGet: { path: /status, port: status, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /status/ready, port: status, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /status, port: status, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: '1', memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: declarative, mountPath: /kong/declarative, readOnly: true }
+            - { name: prefix, mountPath: /kong_prefix }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tls
+          secret:
+            secretName: kong-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        # Lo crea el Job kong-config: hasta entonces el pod espera sin arrancar.
+        - name: declarative
+          configMap:
+            name: kong-declarative
+        - name: prefix
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

@@ -48,7 +48,11 @@ TECHSTORE_CA_PEM="$(perl -0pe 's/\s+\z//; s/\n/\\n/g' "$CA_FILE")"
 export TECHSTORE_CA_PEM
 echo '{"level":"info","message":"clave pública RS256 del realm cargada desde Keycloak"}'
 
+# KONG_RENDER_ONLY=<ruta>: solo genera la configuración y termina. Lo usa el Job de Kubernetes
+# que la publica como ConfigMap para el Deployment de Kong (deploy/k8s/base/apps/kong.yaml).
+OUT="${KONG_RENDER_ONLY:-/tmp/kong.yml}"
 perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : die "Variable no definida: $1\n"/ge' \
-  /kong/kong.yml > /tmp/kong.yml
+  /kong/kong.yml > "$OUT"
+[ -z "${KONG_RENDER_ONLY:-}" ] || exit 0
 export KONG_DECLARATIVE_CONFIG=/tmp/kong.yml
 exec /docker-entrypoint.sh kong docker-start

@@ -9,6 +9,7 @@ metadata:
   namespace: techstore-data
   labels:
     techstore.dev/component: migration
+    techstore.dev/run-on-deploy: 'true'
 spec:
   backoffLimit: 6
   template:
@@ -84,6 +85,7 @@ metadata:
   namespace: techstore-data
   labels:
     techstore.dev/component: migration
+    techstore.dev/run-on-deploy: 'true'
 spec:
   backoffLimit: 6
   template:
@@ -159,6 +161,7 @@ metadata:
   namespace: techstore-data
   labels:
     techstore.dev/component: migration
+    techstore.dev/run-on-deploy: 'true'
 spec:
   backoffLimit: 6
   template:
@@ -234,6 +237,7 @@ metadata:
   namespace: techstore-data
   labels:
     techstore.dev/component: migration
+    techstore.dev/run-on-deploy: 'true'
 spec:
   backoffLimit: 6
   template:

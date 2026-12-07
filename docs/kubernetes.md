@@ -2,7 +2,8 @@
 
 Docker Compose sigue siendo el entorno de desarrollo; Kubernetes es el destino de despliegue.
 Este documento cubre el clúster local, la estructura de manifiestos y las imágenes. Los
-capa de datos y mensajería. Los demás componentes se añaden en los pasos siguientes.
+capa de datos y mensajería, la identidad, el gateway, el WAF y la entrada. Los servicios de
+negocio, los frontends y la observabilidad se añaden en los pasos siguientes.
 
 ## Requisitos
 
@@ -23,15 +24,16 @@ detiene y dice qué contenedor lo usa.
 
 ## Comandos
 
-| Comando                | Qué hace                                                                                                                                                                |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make k8s-up`          | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca.                    |
-| `make k8s-build`       | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                                               |
-| `make k8s-deploy`      | Instala cert-manager, genera los Secrets que falten y aplica el overlay con el tag del último build. Espera a los pods de datos y a los Jobs de migración. Idempotente. |
-| `make k8s-data-test`   | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                            |
-| `make k8s-status`      | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                                       |
-| `make k8s-netpol-test` | Comprueba que el CNI aplica NetworkPolicies.                                                                                                                            |
-| `make k8s-down`        | Elimina el clúster y sus volúmenes.                                                                                                                                     |
+| Comando                | Qué hace                                                                                                                                                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make k8s-up`          | Crea el clúster (1 server + 2 agents), espera 3 nodos Ready y metrics-server y aplica los namespaces. Idempotente: si el clúster existe, lo arranca.                                                             |
+| `make k8s-build`       | Construye las 9 imágenes con tag versionado y las importa en los 3 nodos.                                                                                                                                        |
+| `make k8s-deploy`      | Instala cert-manager, ajusta Traefik, genera los Secrets que falten y aplica el overlay con el tag del último build y las URLs de `PUBLIC_HOST`. Espera a datos, migraciones, Keycloak, Kong y WAF. Idempotente. |
+| `make k8s-data-test`   | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                                                                     |
+| `make k8s-edge-test`   | Comprueba la entrada desde este equipo: redirección a HTTPS, cabeceras, login PKCE, `iss`, 401 y 403.                                                                                                            |
+| `make k8s-status`      | Nodos, `kubectl top nodes`, pods por estado, eventos Warning e imágenes por nodo.                                                                                                                                |
+| `make k8s-netpol-test` | Comprueba que el CNI aplica NetworkPolicies.                                                                                                                                                                     |
+| `make k8s-down`        | Elimina el clúster y sus volúmenes.                                                                                                                                                                              |
 
 Variables (en `.env` o en la línea de comandos):
 
@@ -60,9 +62,9 @@ k3d-techstore-serverlb   (balanceador de k3d, único contenedor con puertos publ
 Traefik (Ingress de k3s) → WAF → Kong → servicios        Keycloak en :8180
 ```
 
-El balanceador reenvía 80 y 443 a Traefik, que entregará el tráfico al WAF; el WAF sigue siendo
-el único punto de entrada de la aplicación. El 8180 queda reservado para Keycloak, igual que en
-Compose, para que el `iss` de los tokens no cambie entre entornos.
+El balanceador reenvía 80 y 443 a Traefik, que entrega el tráfico al WAF; todo el tráfico de la
+aplicación pasa por el WAF. El 8180 es de Keycloak, igual que en Compose, para que el `iss` de
+los tokens no cambie entre entornos. Ver [Entrada](#entrada-ingress-waf-y-kong).
 
 ### PUBLIC_HOST y modo LAN
 
@@ -91,11 +93,14 @@ aparece en `ipconfig`.
 deploy/k8s/
   base/                 namespaces
   base/data/            PostgreSQL, RabbitMQ, Redis, certificados y Jobs de migración
-  platform/             valores de Helm de cert-manager y el ClusterIssuer
+  base/identity/        Keycloak, su certificado y su Ingress
+  base/apps/            Kong, el Job kong-config y los certificados de los servicios
+  base/edge/            WAF, Ingress, certificado público y transporte TLS de Traefik
+  platform/             cert-manager (valores y ClusterIssuer) y ajustes de Traefik
   secrets/              plantillas de los Secrets (sin valores)
   overlays/dev/         réplicas y observabilidad completas
   overlays/lite/        réplicas en 1, sin kube-prometheus-stack, Jaeger ni cAdvisor
-  scripts/              cluster.sh, build.sh, deploy.sh, data-check.sh, netpol-check.sh, lib.sh
+  scripts/              cluster.sh, build.sh, deploy.sh, *-check.sh y lib.sh
   tests/                manifiestos de las pruebas (netpol, data)
   VERSION               versión del despliegue (primera parte del tag de las imágenes)
 ```
@@ -108,7 +113,16 @@ deploy/k8s/
 | `techstore-identity` | Keycloak                     |
 | `monitoring`         | Observabilidad               |
 
-Para ver lo que aplica un overlay sin tocar el clúster: `kubectl kustomize deploy/k8s/overlays/lite`.
+Los ConfigMaps de configuración se generan de los mismos ficheros que usa Compose
+(`gateway/kong.yml`, `gateway/docker-entrypoint.sh`, `infra/waf/*`,
+`infra/keycloak/realm-techstore.json`, `infra/postgres/*`). Como están fuera de `deploy/k8s`,
+Kustomize necesita un permiso explícito. Para ver lo que aplica un overlay sin tocar el clúster:
+
+```bash
+kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/lite
+```
+
+El overlay `dev` pone 2 réplicas del WAF y de Kong, repartidas entre nodos; `lite` deja 1.
 
 ## Imágenes
 
@@ -164,27 +178,121 @@ con la CA de desarrollo de `infra/certs`, la misma de Compose. Si la CA no exist
 su certificado público queda como ConfigMap `techstore-ca` en cada namespace de TechStore para
 que los clientes validen a los servidores.
 
-Cada componente declara un `Certificate` y recibe un Secret con `tls.crt`, `tls.key` y `ca.crt`.
-Los certificados duran un año; PostgreSQL y RabbitMQ leen el suyo al arrancar, así que tras una
-renovación hay que reiniciar el pod.
+Cada componente declara un `Certificate` y recibe un Secret con `tls.crt`, `tls.key` y `ca.crt`:
+
+| Namespace            | Certificados                                                                                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `techstore-edge`     | `edge-tls` (el público, lo presenta Traefik) y `waf-tls`                                                                |
+| `techstore-identity` | `keycloak-tls`                                                                                                          |
+| `techstore-apps`     | `kong-tls` y uno por servicio y frontend (`catalog`, `inventory`, `order`, `payment`, `notification`, `shell`, `mfe-*`) |
+| `techstore-data`     | `postgres-tls` y `rabbitmq-tls`                                                                                         |
+
+- **SAN**: nombre corto del Service, sus nombres completos, `localhost` y `127.0.0.1`. Cuando
+  `PUBLIC_HOST` no es `localhost`, `make k8s-deploy` lo añade a todos (como IP o como nombre DNS).
+- **Renovación**: duran un año y cert-manager los renueva solo 30 días antes de caducar,
+  actualizando el Secret. Keycloak recarga su certificado sin reiniciar; los demás lo leen al
+  arrancar: `kubectl -n <namespace> rollout restart deployment/<nombre>` (o `statefulset/…`).
+- La llave de la CA solo existe en `infra/certs` (ignorado por git) y en el Secret del clúster.
 
 ## Secrets
 
-| Secret (namespace `techstore-data`) | Contenido                                                   |
-| ----------------------------------- | ----------------------------------------------------------- |
-| `postgres-credentials`              | Usuario y contraseña de PostgreSQL                          |
-| `rabbitmq-credentials`              | Usuario y contraseña de RabbitMQ (para los clientes)        |
-| `rabbitmq-definitions-users`        | Usuario con el hash de la contraseña (lo importa el broker) |
-| `redis-credentials`                 | Contraseña de Redis                                         |
+| Secret                       | Contenido                                                             |
+| ---------------------------- | --------------------------------------------------------------------- |
+| `postgres-credentials`       | Usuario y contraseña de PostgreSQL                                    |
+| `rabbitmq-credentials`       | Usuario y contraseña de RabbitMQ (para los clientes)                  |
+| `rabbitmq-definitions-users` | Usuario con el hash de la contraseña (lo importa el broker)           |
+| `redis-credentials`          | Contraseña de Redis                                                   |
+| `keycloak-credentials`       | Administrador de la consola de Keycloak                               |
+| `keycloak-realm-secrets`     | Usuarios de prueba, secreto del cliente de pruebas y login con Google |
 
 - Las contraseñas se generan con `openssl rand` la primera vez; en los despliegues siguientes
   se conservan, porque los datos del volumen ya dependen de ellas.
 - En el repo solo hay plantillas (`deploy/k8s/secrets/*.yaml.tpl`). El script sustituye los
   marcadores en memoria y envía el resultado a `kubectl apply` por la entrada estándar: los
   valores no se escriben en disco, no van en argumentos de comandos y no aparecen en los logs.
-- No se usa `.env`: las credenciales del clúster son independientes de las de Compose.
+- Los cuatro primeros están en `techstore-data` y sus valores son siempre aleatorios,
+  independientes de `.env`. `postgres-credentials` se copia a `techstore-identity` para Keycloak.
+- Los de Keycloak (`techstore-identity`) toman de `.env` lo que esté definido (`ADMIN_*`,
+  `CUSTOMER_*`, `KEYCLOAK_ADMIN*`, `KEYCLOAK_TESTS_CLIENT_SECRET`, `GOOGLE_*`) y generan el resto:
+  son las identidades de demostración que usan las pruebas y la app móvil.
+- Para leer un valor:
+  `kubectl -n techstore-identity get secret keycloak-credentials -o jsonpath='{.data.KEYCLOAK_ADMIN_PASSWORD}' | base64 -d`.
 - Para rotarlas hay que recrear el volumen del componente (o el clúster con `make k8s-down`):
   PostgreSQL y RabbitMQ solo aplican el usuario inicial sobre un volumen vacío.
+
+## Entrada: Ingress, WAF y Kong
+
+```
+navegador ──TLS (edge-tls)──▶ Traefik ──TLS (waf-tls)──▶ WAF ──TLS (kong-tls)──▶ Kong ──TLS──▶ servicios
+                               │  :8180
+                               └────────TLS (keycloak-tls)──▶ Keycloak ──TLS──▶ PostgreSQL
+```
+
+TLS en cada salto, y cada cliente valida el certificado del siguiente con la CA y el nombre
+del servicio. No hay ningún `insecureSkipVerify`.
+
+| Componente | Namespace            | Qué hace                                                                                   |
+| ---------- | -------------------- | ------------------------------------------------------------------------------------------ |
+| Traefik    | `kube-system`        | Ingress de k3s. Termina el TLS del navegador y reencripta hacia el WAF y hacia Keycloak.   |
+| WAF        | `techstore-edge`     | ModSecurity + OWASP CRS en modo bloqueo. Añade las cabeceras de seguridad. Reenvía a Kong. |
+| Kong       | `techstore-apps`     | DB-less: JWT RS256, rate limiting, CORS, correlation-id, límite de tamaño y métricas.      |
+| Keycloak   | `techstore-identity` | Realm `techstore` importado del mismo JSON que Compose.                                    |
+
+- **Traefik** se ajusta con un `HelmChartConfig` (`platform/traefik-config.yaml.tpl`): entrypoint
+  `keycloak` en el puerto público de Keycloak, redirección permanente de HTTP a HTTPS y recursos.
+  Hacia los backends usa un `ServersTransport` por servicio con `rootCAs` (ConfigMap
+  `techstore-ca`) y `serverName`. El certificado público es el de por defecto (`TLSStore`), porque
+  se llega por `localhost` o por IP y una IP no envía SNI.
+- **WAF**: misma plantilla de nginx y mismas reglas que Compose. Los nombres de los upstreams
+  llegan por variables (`KONG_HOST`, `SHELL_HOST`, `MFE_*_HOST`) porque el `resolver` de nginx
+  necesita el nombre completo del Service; el certificado se sigue validando contra el nombre corto.
+- **Keycloak**: `KC_HOSTNAME` es `https://<PUBLIC_HOST>:<puerto>`, así que el `iss` de los tokens
+  es el mismo para el navegador y para los servicios. Una réplica con caché local. El realm se
+  importa solo al crear `keycloak_db`: si cambias `PUBLIC_HOST` después, las URLs de redirección
+  del realm quedan con el valor anterior y hay que recrear el clúster (`make k8s-down`).
+- **Kong**: el Job `kong-config` ejecuta el mismo script que el entrypoint de Compose
+  (`gateway/docker-entrypoint.sh`, con `KONG_RENDER_ONLY`): descarga la clave pública RS256 del
+  realm por HTTPS, completa `gateway/kong.yml` y publica el resultado como ConfigMap
+  `kong-declarative`; si cambió, reinicia Kong. Corre en cada `make k8s-deploy`; si Keycloak rota
+  su clave, basta con volver a desplegar. Su ServiceAccount solo puede tocar ese ConfigMap y ese
+  Deployment. La Admin API de Kong solo escucha en loopback.
+
+Limitaciones conocidas:
+
+- **Rate limiting por IP**: tras el balanceador de k3d y Traefik, Kong ve la IP del proxy, no la
+  del cliente, así que el límite por IP actúa como un límite global. Además es `policy: local`:
+  con 2 réplicas de Kong (overlay `dev`) cada una lleva su cuenta.
+- Hasta desplegar los servicios, una ruta protegida con token válido responde 500 (Kong no
+  encuentra el servicio) y Kong registra errores al enviar trazas a Jaeger, que aún no existe.
+- La consola de administración de Keycloak queda accesible en su puerto, como en Compose.
+
+### Comprobación de la entrada
+
+```bash
+make k8s-edge-test
+```
+
+Primero revisa la configuración (transportes TLS de Traefik, WAF en bloqueo, certificados
+emitidos) y luego ejecuta `tests/e2e/k8s-edge.e2e.mjs` desde este equipo, validando el
+certificado público con la CA:
+
+| Comprobación                                                        | Resultado esperado                            |
+| ------------------------------------------------------------------- | --------------------------------------------- |
+| `http://<PUBLIC_HOST>/…`                                            | 301 a `https://…`                             |
+| Certificado público                                                 | firmado por la CA, SAN con `PUBLIC_HOST`      |
+| Cabeceras (HSTS, CSP, `X-Content-Type-Options`, `X-Frame-Options`…) | presentes                                     |
+| SQLi y XSS en la URL y en el cuerpo                                 | 403 del WAF                                   |
+| Método no permitido / rutas `/metrics`                              | 405 / 404                                     |
+| Login en el formulario de Keycloak (Authorization Code + PKCE)      | tokens RS256                                  |
+| `iss` del access token, del id token y del descubrimiento OIDC      | `https://<PUBLIC_HOST>:8180/realms/techstore` |
+| Contraseña incorrecta                                               | no inicia sesión                              |
+| `/api/orders`, `/api/auth/me` y el stream SSE sin token             | 401 con `X-Correlation-ID`                    |
+| Token manipulado o con firma inválida                               | 401                                           |
+| `/api/auth/me` con token (Kong → Keycloak por HTTPS)                | 200, límite 20/min                            |
+| Preflight CORS desde el origen público / desde otro origen          | permitido / no permitido                      |
+
+El login de la prueba no usa navegador: envía el formulario de Keycloak con `fetch`, así no
+depende de tener Chromium instalado.
 
 ## Datos y mensajería
 

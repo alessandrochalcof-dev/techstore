@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Despliega TechStore en el clúster: cert-manager y su emisor, Secrets generados y los
-# manifiestos del overlay con el tag del último `make k8s-build`. Idempotente.
+# Despliega TechStore en el clúster: cert-manager y su emisor, ajustes de Traefik, Secrets
+# generados y los manifiestos del overlay con el tag del último `make k8s-build` y las URLs de
+# PUBLIC_HOST. Idempotente.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -32,6 +33,25 @@ install_cert_manager() {
   log "ClusterIssuer techstore-ca listo"
 }
 
+# --- Traefik de k3s: entrypoint de Keycloak, redirección a HTTPS y recursos -----------------
+configure_traefik() {
+  local before after
+  before="$(k -n kube-system get helmchartconfig traefik -o 'jsonpath={.metadata.generation}' 2>/dev/null || true)"
+  render deploy/k8s/platform/traefik-config.yaml.tpl KC_PORT HTTPS_PORT | k apply -f - >/dev/null
+  after="$(k -n kube-system get helmchartconfig traefik -o 'jsonpath={.metadata.generation}')"
+  if [[ "$before" != "$after" ]]; then
+    log "Traefik: aplicando la configuración (entrypoint keycloak :$KC_PORT, HTTP → HTTPS)"
+  fi
+  # k3s reinstala el chart de forma asíncrona: se espera a que el Service publique el puerto.
+  local start=$SECONDS
+  until k -n kube-system get svc traefik -o 'jsonpath={.spec.ports[*].port}' 2>/dev/null | grep -qw "$KC_PORT"; do
+    ((SECONDS - start < 240)) || die "Traefik no publicó el puerto $KC_PORT"
+    sleep 3
+  done
+  k -n kube-system rollout status deployment/traefik --timeout=240s >/dev/null
+  log "Traefik listo (80 → HTTPS, 443 y $KC_PORT)"
+}
+
 # --- Namespaces y CA pública en cada uno ---------------------------------------------------
 apply_namespaces_and_ca() {
   k apply -f deploy/k8s/base/namespaces.yaml >/dev/null
@@ -56,6 +76,12 @@ render() { # render <plantilla> VAR…
 }
 
 secret_exists() { k -n "$1" get secret "$2" >/dev/null 2>&1; }
+
+# Copia un Secret a otro namespace (mismo nombre y datos), sin pasar por disco ni por la salida.
+mirror_secret() { # mirror_secret <ns origen> <nombre> <ns destino>
+  local tpl='apiVersion: v1{{"\n"}}kind: Secret{{"\n"}}metadata:{{"\n"}}  name: {{.metadata.name}}{{"\n"}}  namespace: '"$3"'{{"\n"}}  labels:{{"\n"}}    app.kubernetes.io/part-of: techstore{{"\n"}}type: {{.type}}{{"\n"}}data:{{"\n"}}{{range $k, $v := .data}}  {{$k}}: {{$v}}{{"\n"}}{{end}}'
+  k -n "$1" get secret "$2" -o "go-template=$tpl" | k apply -f - >/dev/null
+}
 
 # Hash de RabbitMQ: base64(sal de 4 bytes + SHA-256(sal + contraseña)).
 rabbitmq_hash() {
@@ -93,6 +119,28 @@ ensure_secrets() {
     log "Secrets de RabbitMQ: generados"
   fi
 
+  # Keycloak usa el mismo usuario de PostgreSQL: el Secret se copia a su namespace.
+  mirror_secret "$DATA_NS" postgres-credentials techstore-identity
+
+  if secret_exists techstore-identity keycloak-credentials && secret_exists techstore-identity keycloak-realm-secrets; then
+    log "Secrets de Keycloak: se conservan"
+  else
+    # Identidades de demostración: las de .env si existen (las usan las pruebas y la app móvil).
+    local KEYCLOAK_ADMIN="${KEYCLOAK_ADMIN:-admin}"
+    local KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-$(random_secret)}"
+    local ADMIN_EMAIL="${ADMIN_EMAIL:-admin@techstore.dev}"
+    local ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(random_secret)}"
+    local CUSTOMER_EMAIL="${CUSTOMER_EMAIL:-cliente@techstore.dev}"
+    local CUSTOMER_PASSWORD="${CUSTOMER_PASSWORD:-$(random_secret)}"
+    local KEYCLOAK_TESTS_CLIENT_SECRET="${KEYCLOAK_TESTS_CLIENT_SECRET:-$(random_secret)}"
+    local GOOGLE_LOGIN_ENABLED="${GOOGLE_LOGIN_ENABLED:-false}"
+    local GOOGLE_CLIENT_ID="${GOOGLE_CLIENT_ID:-}" GOOGLE_CLIENT_SECRET="${GOOGLE_CLIENT_SECRET:-}"
+    render "$tpl/keycloak-credentials.yaml.tpl" KEYCLOAK_ADMIN KEYCLOAK_ADMIN_PASSWORD ADMIN_EMAIL \
+      ADMIN_PASSWORD CUSTOMER_EMAIL CUSTOMER_PASSWORD KEYCLOAK_TESTS_CLIENT_SECRET \
+      GOOGLE_LOGIN_ENABLED GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET | k apply -f - >/dev/null
+    log "Secrets de Keycloak: generados"
+  fi
+
   if secret_exists "$DATA_NS" redis-credentials; then
     log "Secret redis-credentials: se conserva"
   else
@@ -105,7 +153,7 @@ ensure_secrets() {
 
 # --- Manifiestos: overlay + tag de las imágenes --------------------------------------------
 apply_manifests() {
-  local dir=deploy/k8s/.build/deploy name
+  local dir=deploy/k8s/.build/deploy name ns
   mkdir -p "$dir"
   {
     echo "# Generado por deploy.sh: overlay $OVERLAY con el tag del último build."
@@ -118,12 +166,38 @@ apply_manifests() {
       echo "  - name: techstore/$name"
       echo "    newTag: $IMAGE_TAG"
     done
+    # URLs públicas según PUBLIC_HOST y los puertos (sustituyen a los valores por defecto).
+    echo "configMapGenerator:"
+    for ns in techstore-edge techstore-apps techstore-identity; do
+      echo "  - name: techstore-public"
+      echo "    namespace: $ns"
+      echo "    behavior: merge"
+      echo "    literals:"
+      echo "      - PUBLIC_URL=$K8S_PUBLIC_URL"
+      echo "      - KEYCLOAK_PUBLIC_URL=$K8S_KEYCLOAK_URL"
+      echo "      - KEYCLOAK_ISSUER=$K8S_KEYCLOAK_URL/realms/techstore"
+    done
+    # PUBLIC_HOST en los SAN de todos los certificados (localhost y 127.0.0.1 ya están).
+    if [[ "$BIND_ADDR" != 127.0.0.1 ]]; then
+      local field=dnsNames
+      [[ "$PUBLIC_HOST" =~ ^[0-9.]+$ || "$PUBLIC_HOST" == *:* ]] && field=ipAddresses
+      echo "patches:"
+      echo "  - target:"
+      echo "      kind: Certificate"
+      echo "    patch: |-"
+      echo "      - op: add"
+      echo "        path: /spec/$field/-"
+      echo "        value: $PUBLIC_HOST"
+    fi
   } >"$dir/kustomization.yaml"
 
   # Un Job terminado no admite cambios: se recrean en cada despliegue (son idempotentes).
-  k -n "$DATA_NS" delete job -l techstore.dev/component=migration --ignore-not-found >/dev/null
-  log "aplicando overlay $OVERLAY con imágenes $IMAGE_TAG"
-  k apply -k "$dir" | sed 's/^/  /'
+  for ns in "${TECHSTORE_NAMESPACES[@]}"; do
+    k -n "$ns" delete job -l techstore.dev/run-on-deploy=true --ignore-not-found >/dev/null
+  done
+  log "aplicando overlay $OVERLAY con imágenes $IMAGE_TAG para $K8S_PUBLIC_URL"
+  # Los ConfigMaps se generan desde gateway/ e infra/ (fuera de deploy/k8s): de ahí el restrictor.
+  kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" | k apply -f - | grep -v ' unchanged$' | sed 's/^/  /' || true
 }
 
 # Un StatefulSet no reemplaza un pod que nunca llegó a Ready aunque su plantilla haya cambiado
@@ -142,7 +216,7 @@ unstick_statefulset() {
 
 wait_ready() {
   log "esperando certificados"
-  k -n "$DATA_NS" wait --for=condition=Ready certificate --all --timeout=180s >/dev/null
+  k wait --for=condition=Ready certificate --all --all-namespaces --timeout=180s >/dev/null
   local sts
   for sts in postgres rabbitmq redis; do
     unstick_statefulset "$sts"
@@ -152,12 +226,25 @@ wait_ready() {
   log "esperando a los Jobs de migración"
   k -n "$DATA_NS" wait --for=condition=complete job -l techstore.dev/component=migration --timeout=300s >/dev/null ||
     { k -n "$DATA_NS" get pods; die "las migraciones no terminaron: kubectl -n $DATA_NS logs job/<nombre>"; }
-  k -n "$DATA_NS" get pods,jobs,pvc
+  log "esperando a Keycloak (el primer arranque importa el realm y tarda unos minutos)"
+  k -n techstore-identity rollout status deployment/keycloak --timeout=600s >/dev/null
+  log "esperando al Job kong-config (clave pública del realm → configuración de Kong)"
+  k -n techstore-apps wait --for=condition=complete job/kong-config --timeout=300s >/dev/null ||
+    die "kong-config no terminó: kubectl -n techstore-apps logs job/kong-config --all-containers"
+  log "esperando a Kong y al WAF"
+  k -n techstore-apps rollout status deployment/kong --timeout=300s >/dev/null
+  k -n techstore-edge rollout status deployment/waf --timeout=300s >/dev/null
+  local ns
+  for ns in techstore-data techstore-identity techstore-apps techstore-edge; do
+    k -n "$ns" get pods --no-headers | sed "s/^/  $ns  /"
+  done
 }
 
 install_cert_manager
+configure_traefik
 apply_namespaces_and_ca
 ensure_secrets
 apply_manifests
 wait_ready
-log "listo. Comprobación de TLS y topología: make k8s-data-test"
+log "listo: $K8S_PUBLIC_URL · Keycloak: $K8S_KEYCLOAK_URL"
+log "comprobaciones: make k8s-data-test y make k8s-edge-test"

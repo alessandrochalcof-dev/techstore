@@ -1,0 +1,53 @@
+# Entrada del clúster: el Ingress de k3s (Traefik) termina el TLS del navegador con edge-tls y
+# reencripta hacia el WAF, validando su certificado con la CA y el nombre `waf`. No se usa
+# insecureSkipVerify en ningún salto. HTTP (80) redirige a HTTPS en el entrypoint de Traefik
+# (deploy/k8s/platform/traefik-config.yaml.tpl).
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: waf
+  namespace: techstore-edge
+spec:
+  serverName: waf
+  rootCAs:
+    - configMap: techstore-ca
+---
+# Certificado por defecto de Traefik: se llega por localhost o por IP (modo LAN), y una IP no
+# envía SNI, así que no basta con asociar el certificado a un host.
+apiVersion: traefik.io/v1alpha1
+kind: TLSStore
+metadata:
+  name: default
+  namespace: techstore-edge
+spec:
+  defaultCertificate:
+    secretName: edge-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: TLSOption
+metadata:
+  name: default
+  namespace: techstore-edge
+spec:
+  minVersion: VersionTLS12
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: waf
+  namespace: techstore-edge
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: 'true'
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: waf
+                port:
+                  name: https

@@ -1,0 +1,47 @@
+# Certificados de servidor emitidos por cert-manager (ClusterIssuer techstore-ca). Cada Secret
+# trae tls.crt, tls.key y ca.crt. `make k8s-deploy` añade PUBLIC_HOST a los SAN cuando no es
+# localhost. cert-manager los renueva solo 30 días antes de caducar.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: waf-tls
+  namespace: techstore-edge
+spec:
+  secretName: waf-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth, client auth]
+  dnsNames:
+    - waf
+    - waf.techstore-edge
+    - waf.techstore-edge.svc
+    - waf.techstore-edge.svc.cluster.local
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca
+---
+# Certificado público: el que ve el navegador en Traefik (80/443 y el puerto de Keycloak).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: edge-tls
+  namespace: techstore-edge
+spec:
+  secretName: edge-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca

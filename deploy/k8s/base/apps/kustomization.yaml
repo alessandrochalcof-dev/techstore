@@ -1,0 +1,24 @@
+# Aplicaciones (namespace techstore-apps): por ahora Kong y los certificados de los servicios.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - certificates.yaml
+  - kong.yaml
+  - kong-config-job.yaml
+
+configMapGenerator:
+  # Plantilla de la configuración DB-less y el script que la completa: los mismos de Compose.
+  - name: kong-template
+    namespace: techstore-apps
+    files:
+      - kong.yml=../../../../gateway/kong.yml
+      - docker-entrypoint.sh=../../../../gateway/docker-entrypoint.sh
+  # URLs públicas. Valores por defecto para PUBLIC_HOST=localhost; `make k8s-deploy` los reemplaza
+  # (behavior: merge) con los de PUBLIC_HOST y los puertos configurados.
+  - name: techstore-public
+    namespace: techstore-apps
+    literals:
+      - PUBLIC_URL=https://localhost
+      - KEYCLOAK_PUBLIC_URL=https://localhost:8180
+      - KEYCLOAK_ISSUER=https://localhost:8180/realms/techstore

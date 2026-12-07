@@ -27,6 +27,11 @@ grpc_ssl_verify_depth 2;
 grpc_ssl_server_name on;
 grpc_ssl_protocols TLSv1.2 TLSv1.3;
 
+# Los nombres de los upstreams llegan por variables de entorno (KONG_HOST, SHELL_HOST,
+# MFE_CATALOG_HOST, MFE_CART_HOST y MFE_ORDERS_HOST): en Compose son los nombres de los
+# contenedores y en Kubernetes el nombre completo del Service, porque el `resolver` de nginx no
+# aplica los dominios de búsqueda. El certificado siempre se valida contra el nombre corto
+# (proxy_ssl_name).
 # Los upstreams van en variables: se resuelven en cada petición con el `resolver` que la
 # imagen configura (DNS de Docker), así un contenedor recreado no deja una IP vieja. Si un
 # remote está caído su nombre no resuelve: se responde 502 rápido (el Shell muestra el fallback).
@@ -60,7 +65,7 @@ server {
     # Log de acceso en stdout (formato combined: el "main" de la imagen se define después de
     # este fichero) y el de métricas.
     access_log /var/log/nginx/access.log combined;
-    access_log syslog:server=waf-log-exporter:5514,tag=waf,nohostname techstore_status;
+    access_log ${WAF_STATUS_ACCESS_LOG};
 
     # Cabeceras de seguridad para todas las respuestas (incluidas las de Kong y los errores).
     # CSP compatible con Module Federation: los remotes y sus chunks son del mismo origen
@@ -98,14 +103,14 @@ server {
 
     # API (REST) → Kong por HTTPS.
     location /api/ {
-        set $kong https://kong:8000;
+        set $kong https://${KONG_HOST}:8000;
         proxy_ssl_name kong;
         proxy_pass $kong;
     }
 
     # SSE: sin buffering y con timeouts largos para que el stream no se corte.
     location = /api/notifications/stream {
-        set $kong https://kong:8000;
+        set $kong https://${KONG_HOST}:8000;
         proxy_ssl_name kong;
         proxy_pass $kong;
         proxy_buffering off;
@@ -117,26 +122,26 @@ server {
 
     # gRPC de demostración (CheckStock) → Kong por grpcs.
     location /techstore.inventory.v1.InventoryService/ {
-        set $kong_grpc grpcs://kong:9080;
+        set $kong_grpc grpcs://${KONG_HOST}:9080;
         grpc_ssl_name kong;
         grpc_pass $kong_grpc;
     }
 
     # Remotes de Module Federation bajo el mismo origen (se quita el prefijo).
     location /mfe/catalog/ {
-        set $up https://mfe-catalog:8443;
+        set $up https://${MFE_CATALOG_HOST}:8443;
         proxy_ssl_name mfe-catalog;
         rewrite ^/mfe/catalog/(.*)$ /$1 break;
         proxy_pass $up;
     }
     location /mfe/cart/ {
-        set $up https://mfe-cart:8443;
+        set $up https://${MFE_CART_HOST}:8443;
         proxy_ssl_name mfe-cart;
         rewrite ^/mfe/cart/(.*)$ /$1 break;
         proxy_pass $up;
     }
     location /mfe/orders/ {
-        set $up https://mfe-orders:8443;
+        set $up https://${MFE_ORDERS_HOST}:8443;
         proxy_ssl_name mfe-orders;
         rewrite ^/mfe/orders/(.*)$ /$1 break;
         proxy_pass $up;
@@ -144,7 +149,7 @@ server {
 
     # Shell (host): todo lo demás, incluidas las rutas del cliente (/catalog, /auth/callback…).
     location / {
-        set $up https://shell:8443;
+        set $up https://${SHELL_HOST}:8443;
         proxy_ssl_name shell;
         proxy_pass $up;
     }
