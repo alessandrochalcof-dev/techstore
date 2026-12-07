@@ -35,3 +35,14 @@ Prometheus scrapea por la red interna y con TLS (ca_file) todos los componentes:
 
 ## App móvil
 apps/mobile: React Native + Expo + TypeScript (Expo Router, TanStack Query, Zustand, expo-secure-store, expo-auth-session, expo-dev-client, react-native-sse). Es un cliente más de la misma API (WAF → Kong → servicios). Login por Keycloak (cliente público `techstore-mobile`, Authorization Code + PKCE, redirect `techstore://auth/callback`). Debe correr en un celular Android físico (USB con `adb reverse`) y en el simulador de iOS.
+
+## Kubernetes
+Complemento de Docker Compose: Compose se queda para desarrollo; Kubernetes es el destino de despliegue.
+- Clúster local k3d: 1 server + 2 agents (3 nodos).
+- Manifiestos propios con Kustomize en `deploy/k8s`: `base` y overlays `dev` (réplicas y observabilidad completas) y `lite` (réplicas en 1, sin observabilidad pesada: sin kube-prometheus-stack, Jaeger ni cAdvisor; metrics-server se mantiene para el HPA).
+- Helm solo para cert-manager y kube-prometheus-stack.
+- Entrada: Ingress de k3s (Traefik) → WAF → Kong. Kong, WAF y Keycloak como Deployments.
+- Postgres, RabbitMQ y Redis como StatefulSets con volúmenes persistentes.
+- Secretos generados en el despliegue y nunca commiteados.
+- NetworkPolicies (denegar por defecto y abrir solo lo necesario), Pod Security Standards y RBAC mínimos.
+- HPA con metrics-server; demo de caída de un nodo (los pods se reprograman en los nodos restantes).
