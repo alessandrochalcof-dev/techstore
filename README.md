@@ -466,6 +466,13 @@ docs/       decisiones y documentación
 Schema (`schemas/`) con ejemplos válidos e inválidos (`fixtures/`) para la prueba de contrato. `proto/inventory.proto`
 define `CheckStock`, `ReserveStock` y `ReleaseStock`.
 
+## Kubernetes (k3d)
+
+Compose es el entorno de desarrollo; Kubernetes, el destino de despliegue. Con el stack de
+Compose abajo (`make down`): `make k8s-up` crea el clúster local de 3 nodos, `make k8s-build`
+construye e importa las imágenes y `make k8s-status` resume su estado. Requisitos, variables
+(`PUBLIC_HOST`, modo LAN) y pruebas en [docs/kubernetes.md](docs/kubernetes.md).
+
 ## App móvil (Android e iOS)
 
 `apps/mobile` (Expo + React Native) es un cliente más de la misma API: entra por el WAF, inicia

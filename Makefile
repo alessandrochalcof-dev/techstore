@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test
 
 .env:
 	cp .env.example .env
@@ -107,3 +107,24 @@ load:
 	  -e RATE=$(or $(RATE),4) -e DURATION=$(or $(DURATION),1m) -e PAYMENT_TOKEN=$(or $(PAYMENT_TOKEN),tok_chargeDeclined) \
 	  -e KEYCLOAK_TESTS_CLIENT_SECRET -e CUSTOMER_EMAIL -e CUSTOMER_PASSWORD \
 	  grafana/k6:1.4.2 run /scripts/orders.k6.js
+
+# --- Kubernetes (k3d). Ver docs/kubernetes.md. Compose debe estar abajo: usan los mismos puertos.
+# Crea el clúster (1 server + 2 agents), espera nodos y metrics-server y aplica los namespaces.
+# Variables: PUBLIC_HOST (localhost o la IP de la laptop en la LAN), K8S_OVERLAY (dev | lite).
+k8s-up:
+	bash deploy/k8s/scripts/cluster.sh up
+
+k8s-down:
+	bash deploy/k8s/scripts/cluster.sh down
+
+# Nodos, uso de recursos, pods, eventos Warning e imágenes importadas.
+k8s-status:
+	bash deploy/k8s/scripts/cluster.sh status
+
+# Construye las 9 imágenes con tag <versión>-<commit> y las importa en los 3 nodos.
+k8s-build:
+	bash deploy/k8s/scripts/build.sh
+
+# Comprueba que el CNI aplica NetworkPolicies (namespace desechable netpol-test).
+k8s-netpol-test:
+	bash deploy/k8s/scripts/netpol-check.sh

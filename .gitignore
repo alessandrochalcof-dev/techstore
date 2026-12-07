@@ -9,3 +9,6 @@ coverage
 *.key
 *.pem
 *.p12
+
+# Estado local de los builds de Kubernetes (deploy/k8s/scripts/build.sh)
+deploy/k8s/.build/

@@ -1,0 +1,11 @@
+# Base común a todos los entornos. No se aplica directamente: se usa desde overlays/dev o overlays/lite.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespaces.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: techstore
+      app.kubernetes.io/managed-by: kustomize

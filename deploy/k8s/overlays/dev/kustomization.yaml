@@ -1,0 +1,10 @@
+# Overlay dev: réplicas y observabilidad completas (≈ 6–7 GiB de RAM).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+labels:
+  - pairs:
+      techstore.dev/overlay: dev

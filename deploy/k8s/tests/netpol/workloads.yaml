@@ -1,0 +1,56 @@
+# Prueba mínima de NetworkPolicies: un servidor HTTP y dos clientes en un namespace desechable.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: netpol-test
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: server
+  namespace: netpol-test
+  labels:
+    app: server
+spec:
+  containers:
+    - name: nginx
+      image: nginx:1.27-alpine
+      ports:
+        - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server
+  namespace: netpol-test
+spec:
+  selector:
+    app: server
+  ports:
+    - port: 80
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client-allowed
+  namespace: netpol-test
+  labels:
+    role: allowed
+spec:
+  containers:
+    - name: client
+      image: nginx:1.27-alpine
+      command: ['sleep', '3600']
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client-denied
+  namespace: netpol-test
+  labels:
+    role: denied
+spec:
+  containers:
+    - name: client
+      image: nginx:1.27-alpine
+      command: ['sleep', '3600']

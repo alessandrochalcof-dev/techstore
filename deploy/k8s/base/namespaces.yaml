@@ -1,0 +1,35 @@
+# Un namespace por zona de confianza: las NetworkPolicies y el RBAC se definen por namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: techstore-edge
+  labels:
+    techstore.dev/zone: edge
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: techstore-apps
+  labels:
+    techstore.dev/zone: apps
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: techstore-data
+  labels:
+    techstore.dev/zone: data
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: techstore-identity
+  labels:
+    techstore.dev/zone: identity
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    techstore.dev/zone: monitoring
