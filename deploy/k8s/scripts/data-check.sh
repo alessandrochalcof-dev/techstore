@@ -11,7 +11,7 @@ CA=/etc/techstore/tls/ca.crt
 WRONG_CA=/work/otra-ca.crt
 FAILED=0
 
-cleanup() { k -n "$NS" delete pod tls-client --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
+cleanup() { k delete -f deploy/k8s/tests/data/tls-client.yaml --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 ok() { log "OK    $1"; }
@@ -68,8 +68,9 @@ dlqs="$(grep -c '\.dlq' <<<"$queues" || true)"
 retries="$(grep -c '\.retry\.' <<<"$queues" || true)"
 [[ "$total" -eq 45 && "$dlqs" -eq 9 && "$retries" -eq 27 ]] && ok "45 colas durables: 9 de trabajo, 9 DLQ y 27 de reintento" ||
   fail "colas: $total durables, $dlqs DLQ, $retries de reintento"
-bindings="$(rmq rabbitmqctl -q list_bindings source_name 2>/dev/null | grep -c '^techstore.events' || true)"
-[[ "$bindings" -eq 11 ]] && ok "11 bindings al exchange" || fail "bindings: $bindings"
+# Sin las colas efímeras `amq.gen-*` que cada réplica de Notification crea para el SSE.
+bindings="$(rmq rabbitmqctl -q list_bindings source_name destination_name 2>/dev/null | grep '^techstore.events' | grep -vc 'amq\.gen-' || true)"
+[[ "$bindings" -eq 11 ]] && ok "11 bindings declarativos al exchange" || fail "bindings: $bindings"
 reject "no existe el usuario guest" rmq rabbitmqctl -q authenticate_user guest guest
 # La contraseña viaja por stdin, no por argumentos ni por la salida.
 rmq_user="$(secret_value "$NS" rabbitmq-credentials RABBITMQ_USER)"

@@ -38,6 +38,7 @@ spec:
         app.kubernetes.io/name: waf
         app.kubernetes.io/component: waf
     spec:
+      serviceAccountName: waf
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

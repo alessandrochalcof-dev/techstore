@@ -57,6 +57,8 @@ require_cluster() { cluster_exists || die "no existe el clúster '$CLUSTER': eje
 cluster_nodes() { k3d node list -o json | tr -d ' \n' | grep -oE "\"name\":\"k3d-$CLUSTER-(server|agent)-[0-9]+\"" | cut -d'"' -f4; }
 
 CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.3}"
+# Trivy (escaneo de imágenes): versión y digest fijados, para no ejecutar un tag que cambie.
+TRIVY_IMAGE="${TRIVY_IMAGE:-aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36}"
 # kube-prometheus-stack (Prometheus, Alertmanager y Grafana): versión del chart fijada.
 KPS_CHART_VERSION="${KPS_CHART_VERSION:-94.5.0}"
 # Observabilidad: siempre en el overlay dev; en lite, solo con K8S_OBSERVABILITY=true.

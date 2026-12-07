@@ -19,6 +19,7 @@ spec:
         techstore.dev/component: migration
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: migrations
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -95,6 +96,7 @@ spec:
         techstore.dev/component: migration
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: migrations
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -171,6 +173,7 @@ spec:
         techstore.dev/component: migration
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: migrations
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -247,6 +250,7 @@ spec:
         techstore.dev/component: migration
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: migrations
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

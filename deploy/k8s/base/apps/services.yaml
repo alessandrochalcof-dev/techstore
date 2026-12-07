@@ -43,6 +43,7 @@ spec:
         app.kubernetes.io/component: backend
         app.kubernetes.io/part-of: techstore
     spec:
+      serviceAccountName: catalog
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -173,6 +174,7 @@ spec:
         app.kubernetes.io/component: backend
         app.kubernetes.io/part-of: techstore
     spec:
+      serviceAccountName: inventory
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -307,6 +309,7 @@ spec:
         app.kubernetes.io/component: backend
         app.kubernetes.io/part-of: techstore
     spec:
+      serviceAccountName: order
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -441,6 +444,7 @@ spec:
         app.kubernetes.io/component: backend
         app.kubernetes.io/part-of: techstore
     spec:
+      serviceAccountName: payment
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -573,6 +577,7 @@ spec:
         app.kubernetes.io/component: backend
         app.kubernetes.io/part-of: techstore
     spec:
+      serviceAccountName: notification
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -687,6 +692,7 @@ spec:
         techstore.dev/component: seed
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: catalog
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -758,6 +764,7 @@ spec:
         techstore.dev/component: seed
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: inventory
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:

@@ -95,6 +95,46 @@ jobs:
             *.cache-from=type=gha
             *.cache-to=type=gha,mode=max
 
+  # Vulnerabilidades HIGH y CRITICAL de las imágenes propias y de las de terceros que usan los
+  # manifiestos de Kubernetes (deploy/k8s/scripts/scan.sh, el mismo de `make k8s-scan`). Falla
+  # si una imagen propia tiene una CRITICAL con arreglo publicado. Trivy va fijado por digest.
+  scan:
+    name: Escaneo de imágenes (Trivy)
+    needs: [images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - uses: docker/setup-buildx-action@v3
+      - run: cp .env.example infra/.env
+      # Las mismas imágenes del job anterior (desde la caché), cargadas en Docker con el tag `ci`.
+      - uses: docker/bake-action@v6
+        with:
+          source: .
+          workdir: infra
+          files: docker-compose.yml
+          targets: catalog,inventory,order,payment,notification,shell,mfe-catalog,mfe-cart,mfe-orders
+          load: true
+          set: |
+            *.cache-from=type=gha
+            catalog.tags=techstore/catalog:ci
+            inventory.tags=techstore/inventory:ci
+            order.tags=techstore/order:ci
+            payment.tags=techstore/payment:ci
+            notification.tags=techstore/notification:ci
+            shell.tags=techstore/shell:ci
+            mfe-catalog.tags=techstore/mfe-catalog:ci
+            mfe-cart.tags=techstore/mfe-cart:ci
+            mfe-orders.tags=techstore/mfe-orders:ci
+      - run: IMAGE_TAG=ci bash deploy/k8s/scripts/scan.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy
+          path: deploy/k8s/.build/trivy/resumen.md
+
   e2e:
     name: E2E (stack completo con docker compose)
     needs: [lint, unit, integration, images]

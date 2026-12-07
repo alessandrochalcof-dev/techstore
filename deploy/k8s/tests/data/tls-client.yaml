@@ -6,6 +6,7 @@ metadata:
   name: tls-client
   namespace: techstore-data
   labels:
+    app.kubernetes.io/name: tls-client
     techstore.dev/component: test
 spec:
   restartPolicy: Never
@@ -60,3 +61,33 @@ spec:
         name: techstore-ca
     - name: work
       emptyDir: {}
+---
+# Con default-deny en el namespace, el cliente de pruebas necesita permiso explícito. Estas dos
+# políticas existen solo mientras dura `make k8s-data-test` (se borran con el pod).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tls-client-test-egress
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tls-client
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tls-client-test-ingress
+  namespace: techstore-data
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tls-client

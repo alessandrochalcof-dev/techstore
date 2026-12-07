@@ -50,6 +50,7 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
+      serviceAccountName: postgres
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
       securityContext:

@@ -4,6 +4,8 @@ kind: Kustomization
 
 resources:
   - namespaces.yaml
+  - serviceaccounts.yaml
+  - network-policies.yaml
   - data
   - identity
   - apps

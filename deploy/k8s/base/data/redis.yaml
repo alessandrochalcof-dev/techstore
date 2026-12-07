@@ -51,6 +51,7 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
+      serviceAccountName: redis
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

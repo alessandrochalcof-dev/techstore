@@ -1,6 +1,6 @@
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test k8s-monitor-test k8s-alert-test k8s-grafana k8s-prometheus
+.PHONY: certs up down clean test e2e security seed logs ps check-dbs proto load metrics-check prom-check metrics-e2e alert-test mobile-android-reverse mobile-e2e mobile-install mobile-check mobile-e2e-ios k8s-up k8s-down k8s-status k8s-build k8s-netpol-test k8s-deploy k8s-test k8s-data-test k8s-edge-test k8s-monitor-test k8s-alert-test k8s-grafana k8s-prometheus k8s-security-check k8s-netpol k8s-scan
 
 .env:
 	cp .env.example .env
@@ -165,3 +165,16 @@ k8s-grafana:
 
 k8s-prometheus:
 	kubectl --context k3d-$(or $(K8S_CLUSTER),techstore) -n monitoring port-forward svc/kps-prometheus $(or $(PROMETHEUS_PORT),9090):9090
+
+# Seguridad del clúster: Pod Security, contenedores sin root, imágenes sin :latest, permisos de
+# las ServiceAccounts, NetworkPolicies probadas con pods temporales y Secrets fuera de repo y logs.
+k8s-security-check:
+	bash deploy/k8s/scripts/security-check.sh
+
+# Regenera las NetworkPolicies desde la matriz de flujos (deploy/k8s/tools/netpol.py).
+k8s-netpol:
+	python deploy/k8s/tools/netpol.py
+
+# Escanea con Trivy las imágenes propias y las de terceros (vulnerabilidades HIGH y CRITICAL).
+k8s-scan:
+	bash deploy/k8s/scripts/scan.sh

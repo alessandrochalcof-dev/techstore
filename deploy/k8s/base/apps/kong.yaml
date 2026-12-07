@@ -46,6 +46,7 @@ spec:
         app.kubernetes.io/name: kong
         app.kubernetes.io/component: api-gateway
     spec:
+      serviceAccountName: kong
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

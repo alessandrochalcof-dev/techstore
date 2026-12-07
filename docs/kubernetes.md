@@ -32,6 +32,9 @@ detiene y dice qué contenedor lo usa.
 | `make k8s-test`                            | Pruebas de humo (pods, entrada, saga, réplicas de Order e Inventory, app móvil) y E2E de Playwright contra el clúster. `K8S_E2E_RUNS=3` repite Playwright tres veces.                                                                                   |
 | `make k8s-data-test`                       | Comprueba la capa de datos: TLS verificado, rechazos, bases, migraciones, topología y Redis.                                                                                                                                                            |
 | `make k8s-edge-test`                       | Comprueba la entrada desde este equipo: redirección a HTTPS, cabeceras, login PKCE, `iss`, 401 y 403.                                                                                                                                                   |
+| `make k8s-security-check`                  | Seguridad del clúster: Pod Security, contenedores sin root, imágenes sin `:latest`, permisos de las ServiceAccounts, NetworkPolicies con pods temporales y Secrets fuera del repo y de los logs.                                                        |
+| `make k8s-scan`                            | Escanea con Trivy las imágenes propias y las de terceros (HIGH y CRITICAL). No necesita el clúster.                                                                                                                                                     |
+| `make k8s-netpol`                          | Regenera las NetworkPolicies desde la matriz de flujos (`deploy/k8s/tools/netpol.py`).                                                                                                                                                                  |
 | `make k8s-monitor-test`                    | Observabilidad: targets en `up`, scrapes HTTPS con la CA, reglas, dashboards con datos tras una compra y `/metrics` cerrado desde fuera.                                                                                                                |
 | `make k8s-alert-test`                      | Escala Payment a 0 y espera `ServiceDown` en Prometheus y en alert-logger (unos 2 minutos).                                                                                                                                                             |
 | `make k8s-grafana` / `make k8s-prometheus` | Abre Grafana (`localhost:3300`) o Prometheus (`localhost:9090`) con un port-forward.                                                                                                                                                                    |
@@ -102,6 +105,7 @@ deploy/k8s/
   base/edge/            WAF, Ingress, certificado público y transporte TLS de Traefik
   components/observability/  exporters, alert-logger, ServiceMonitors, alertas y dashboards
   platform/             cert-manager, ajustes de Traefik y valores de kube-prometheus-stack
+  tools/                netpol.py: genera las NetworkPolicies desde la matriz de flujos
   secrets/              plantillas de los Secrets (sin valores)
   overlays/dev/         réplicas y observabilidad completas
   overlays/lite/        réplicas en 1, sin kube-prometheus-stack, Jaeger ni cAdvisor
@@ -562,3 +566,168 @@ Prometheus, Alertmanager y Grafana son Services `ClusterIP` sin Ingress: solo se
 
 Pendiente: las trazas (Jaeger) y la comprobación de `client_platform` de las pruebas móviles
 siguen desactivadas en el clúster.
+
+## Seguridad dentro del clúster
+
+### NetworkPolicies
+
+Cada namespace (`techstore-edge`, `techstore-apps`, `techstore-data`, `techstore-identity` y
+`monitoring`) tiene:
+
+1. `default-deny`: ningún pod recibe ni inicia conexiones;
+2. `allow-dns`: todos pueden consultar a CoreDNS, y solo a CoreDNS;
+3. una política por componente con exactamente sus flujos de entrada y de salida. Un flujo
+   necesita permiso en los dos extremos (salida del origen y entrada del destino).
+
+Las políticas se **generan** desde la matriz de `deploy/k8s/tools/netpol.py` (`make k8s-netpol`),
+que es también el origen de las tablas siguientes: para abrir un flujo se añade una línea a la
+matriz y se regenera. Los ficheros generados (`base/network-policies.yaml` y
+`components/observability/network-policies.yaml`) están versionados.
+
+#### Base
+
+| Origen                                                                      | Destino                                           | Puertos    | Motivo                                             |
+| --------------------------------------------------------------------------- | ------------------------------------------------- | ---------- | -------------------------------------------------- |
+| Ingress (Traefik, `kube-system`)                                            | waf (`edge`)                                      | 8443       | Ingress → WAF (único punto de entrada)             |
+| waf (`edge`)                                                                | kong (`apps`)                                     | 8000, 9080 | WAF → Kong (REST y gRPC)                           |
+| waf (`edge`)                                                                | shell, mfe-catalog, mfe-cart, mfe-orders (`apps`) | 8443       | WAF → Shell y microfrontends                       |
+| kong (`apps`)                                                               | catalog (`apps`)                                  | 8080       | Kong → Catalog                                     |
+| kong (`apps`)                                                               | order, notification (`apps`)                      | 3000       | Kong → Order y Notification                        |
+| kong (`apps`)                                                               | inventory (`apps`)                                | 50051      | Kong → Inventory (gRPC)                            |
+| kong (`apps`)                                                               | keycloak (`identity`)                             | 8443       | Kong → Keycloak (userinfo)                         |
+| kong-config (`apps`)                                                        | keycloak (`identity`)                             | 8443       | Job kong-config → Keycloak (clave pública)         |
+| kong-config (`apps`)                                                        | API de Kubernetes                                 | 6443       | Job kong-config → API (ConfigMap kong-declarative) |
+| catalog, inventory, order, notification (`apps`)                            | keycloak (`identity`)                             | 8443       | Servicios → Keycloak (JWKS)                        |
+| catalog, inventory, order, payment, seed-catalog, seed-inventory (`apps`)   | postgres (`data`)                                 | 5432       | Servicios y seed → PostgreSQL                      |
+| inventory, order, payment, notification (`apps`)                            | rabbitmq (`data`)                                 | 5671       | Servicios → RabbitMQ (amqps)                       |
+| catalog, notification, seed-catalog (`apps`)                                | redis (`data`)                                    | 6379       | Catalog y Notification → Redis                     |
+| order (`apps`)                                                              | inventory (`apps`)                                | 50051      | Order → Inventory (gRPC CheckStock)                |
+| order, inventory, seed-inventory (`apps`)                                   | catalog (`apps`)                                  | 8080       | Order e Inventory → Catalog                        |
+| migrate-catalog, migrate-inventory, migrate-order, migrate-payment (`data`) | postgres (`data`)                                 | 5432       | Jobs de migración → PostgreSQL                     |
+| Ingress (Traefik, `kube-system`)                                            | keycloak (`identity`)                             | 8443       | Ingress → Keycloak (login OIDC)                    |
+| keycloak (`identity`)                                                       | postgres (`data`)                                 | 5432       | Keycloak → PostgreSQL                              |
+
+#### Con observabilidad
+
+| Origen                                                                                | Destino                                                  | Puertos     | Motivo                                                  |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------- | ------------------------------------------------------- |
+| prometheus (`monitoring`)                                                             | catalog (`apps`)                                         | 8080        | Prometheus → /metrics de Catalog                        |
+| prometheus (`monitoring`)                                                             | inventory (`apps`)                                       | 8081        | Prometheus → /metrics de Inventory                      |
+| prometheus (`monitoring`)                                                             | order, payment, notification (`apps`)                    | 3000        | Prometheus → /metrics de los servicios NestJS           |
+| prometheus (`monitoring`)                                                             | kong (`apps`)                                            | 8100        | Prometheus → Status API de Kong                         |
+| prometheus (`monitoring`)                                                             | keycloak (`identity`)                                    | 9000        | Prometheus → métricas de Keycloak                       |
+| prometheus (`monitoring`)                                                             | rabbitmq (`data`)                                        | 15691       | Prometheus → métricas de RabbitMQ                       |
+| prometheus (`monitoring`)                                                             | postgres-exporter (`data`)                               | 9187        | Prometheus → postgres-exporter                          |
+| prometheus (`monitoring`)                                                             | redis-exporter (`data`)                                  | 9121        | Prometheus → redis-exporter                             |
+| prometheus (`monitoring`)                                                             | waf (`edge`)                                             | 9113        | Prometheus → exporter del WAF                           |
+| prometheus (`monitoring`)                                                             | waf-log-exporter (`edge`)                                | 9114        | Prometheus → waf-log-exporter                           |
+| prometheus (`monitoring`)                                                             | alertmanager (`monitoring`)                              | 9093, 8080  | Prometheus → Alertmanager (alertas y métricas)          |
+| prometheus (`monitoring`)                                                             | grafana (`monitoring`)                                   | 3000        | Prometheus → métricas de Grafana                        |
+| prometheus (`monitoring`)                                                             | kube-state-metrics (`monitoring`)                        | 8080        | Prometheus → kube-state-metrics                         |
+| prometheus (`monitoring`)                                                             | kube-prometheus-stack-prometheus-operator (`monitoring`) | 10250       | Prometheus → métricas del operador                      |
+| prometheus (`monitoring`)                                                             | prometheus (`monitoring`)                                | 9090, 8080  | Prometheus → sí mismo                                   |
+| prometheus (`monitoring`)                                                             | nodos (kubelet, node-exporter)                           | 10250, 9100 | Prometheus → kubelet y node-exporter de cada nodo       |
+| prometheus (`monitoring`)                                                             | API de Kubernetes                                        | 6443        | Prometheus → API (descubrimiento de targets)            |
+| waf (`edge`)                                                                          | waf-log-exporter (`edge`)                                | 5514/UDP    | WAF → waf-log-exporter (syslog)                         |
+| postgres-exporter (`data`)                                                            | postgres (`data`)                                        | 5432        | postgres-exporter → PostgreSQL                          |
+| redis-exporter (`data`)                                                               | redis (`data`)                                           | 6379        | redis-exporter → Redis                                  |
+| alertmanager (`monitoring`)                                                           | alert-logger (`monitoring`)                              | 8443        | Alertmanager → webhook alert-logger                     |
+| grafana (`monitoring`)                                                                | prometheus (`monitoring`)                                | 9090        | Grafana → Prometheus (consultas)                        |
+| grafana, kube-state-metrics, kube-prometheus-stack-prometheus-operator (`monitoring`) | API de Kubernetes                                        | 6443        | Grafana (sidecars), kube-state-metrics y operador → API |
+| cualquiera                                                                            | kube-prometheus-stack-prometheus-operator (`monitoring`) | 10250       | API server → webhook de admisión del operador           |
+
+Notas:
+
+- **Todo lo que no está en la tabla está bloqueado**: un pod nuevo en `techstore-apps` no llega
+  a PostgreSQL ni a Kong, y un namespace ajeno no llega a nada.
+- PostgreSQL, RabbitMQ y Redis no inician ninguna conexión (solo DNS).
+- La API de Kubernetes y los nodos no son pods: se permiten como "cualquier IP fuera de la red
+  de pods y de Services" en su puerto (6443, 10250, 9100).
+- El webhook de admisión del operador de Prometheus acepta cualquier origen en su puerto: lo
+  llama el API server desde la red del nodo, que no se puede seleccionar por etiquetas. Es un
+  endpoint TLS que solo valida recursos.
+- Prometheus llega al puerto de métricas de cada componente; en los servicios ese puerto es el
+  mismo de la API (`/metrics` va en el mismo servidor HTTPS).
+- Las sondas del kubelet no se ven afectadas (el tráfico del propio nodo siempre pasa).
+- `kube-system`, `cert-manager` y `monitoring-nodes` no llevan políticas: son de la plataforma
+  (y node-exporter usa la red del nodo, donde no aplican).
+- Keycloak no tiene salida a internet: el login con Google (`GOOGLE_LOGIN_ENABLED`) necesitaría
+  añadir ese flujo.
+- `make k8s-data-test` crea una política temporal para su pod cliente y la borra al terminar.
+
+### Pod Security Standards
+
+| Namespace                                                                                | Nivel        | Motivo                                                                                       |
+| ---------------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------- |
+| `techstore-edge`, `techstore-apps`, `techstore-data`, `techstore-identity`, `monitoring` | `restricted` | Todos los pods corren sin root, sin capacidades, sin escalada y con seccomp `RuntimeDefault` |
+| `monitoring-nodes`                                                                       | `privileged` | Solo node-exporter: necesita `hostNetwork`, `hostPID` y `hostPath` para medir el nodo        |
+
+Los namespaces llevan `pod-security.kubernetes.io/enforce` (además de `audit` y `warn`): el API
+server **rechaza** cualquier pod que no cumpla. Ningún componente necesitó `baseline`;
+node-exporter se movió a un namespace propio para no rebajar el nivel de `monitoring`.
+
+### RBAC y ServiceAccounts
+
+- Una ServiceAccount por componente (`base/serviceaccounts.yaml`), con
+  `automountServiceAccountToken: false` en la cuenta y en el pod. Nadie usa `default`.
+- Las aplicaciones no tienen ningún Role ni ClusterRole: no pueden leer Secrets, ConfigMaps ni
+  pods (`kubectl auth can-i` lo confirma en la prueba).
+- Excepciones, las únicas con token montado:
+
+| ServiceAccount                      | Permisos                                                                                |
+| ----------------------------------- | --------------------------------------------------------------------------------------- |
+| `techstore-apps/kong-config` (Job)  | Role: su ConfigMap `kong-declarative` y reiniciar el Deployment `kong`                  |
+| `monitoring/kps-prometheus`         | ClusterRole de solo lectura para descubrir targets (nodos, services, endpoints, pods)   |
+| `monitoring/kps-kube-state-metrics` | ClusterRole de solo lectura (list/watch) sobre los objetos cuyo estado publica          |
+| `monitoring/kps-operator`           | ClusterRole del operador: gestiona Prometheus y Alertmanager y sus Secrets de config    |
+| `monitoring/kps-grafana`            | Role en `monitoring`: ConfigMaps y Secrets de dashboards y datasources (no del clúster) |
+
+- Nadie tiene `cluster-admin`. kube-state-metrics puede listar Secrets (solo metadatos en sus
+  métricas) y el operador puede escribirlos: son los permisos estándar del chart.
+
+### Secrets
+
+- **En el repositorio** no hay ninguno: solo plantillas `deploy/k8s/secrets/*.yaml.tpl` con
+  marcadores. `.env`, `infra/certs/**/*.key` y `deploy/k8s/.build/` están en `.gitignore`.
+- **En los logs** tampoco: `make k8s-security-check` busca cada valor secreto del clúster en los
+  logs de todos los pods y en los ficheros versionados.
+- Las identidades de demostración (usuarios de prueba, administrador de Keycloak, Grafana)
+  toman su valor de `.env`. Si `.env` conserva los `change_me_*` de `.env.example`, la prueba lo
+  avisa: son valores públicos y hay que cambiarlos antes de crear el clúster.
+
+#### Rotación
+
+| Secret                                           | Cómo rotarlo                                                                                                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Certificados TLS (`*-tls`)                       | Automática: cert-manager los renueva 30 días antes de caducar. Forzarla: `kubectl -n <ns> delete secret <nombre>-tls` y reiniciar el Deployment.                                                       |
+| `redis-credentials`                              | Borrar el Secret en `techstore-data`, `make k8s-deploy` (genera otro y lo copia) y reiniciar Redis y sus clientes (catalog, notification, redis-exporter).                                             |
+| `postgres-credentials`                           | `ALTER USER … PASSWORD` en PostgreSQL, actualizar el Secret en `techstore-data` con el mismo valor, `make k8s-deploy` (lo copia a los demás namespaces) y reiniciar servicios, Keycloak y el exporter. |
+| `rabbitmq-credentials` y `-definitions-users`    | `rabbitmqctl change_password`, borrar ambos Secrets y `make k8s-deploy` con el nuevo valor (regenera el hash); reiniciar los cuatro servicios consumidores.                                            |
+| `keycloak-credentials`, `keycloak-realm-secrets` | Cambiar las contraseñas en la consola de Keycloak (o el secreto del cliente `techstore-tests`) y actualizar el Secret, que solo se usa en el primer arranque y en las pruebas.                         |
+| `grafana-admin`                                  | Borrar el Secret y `make k8s-deploy`; al no tener volumen, Grafana arranca con la nueva.                                                                                                               |
+| CA (`techstore-ca` en `cert-manager`)            | `infra/certs/generate.sh` con una CA nueva, `make k8s-deploy` y borrar los Secrets `*-tls` para reemitirlos; todos los pods deben reiniciarse para confiar en ella.                                    |
+
+En desarrollo, lo más simple para rotarlo todo es `make k8s-down && make k8s-up`: los Secrets se
+generan de nuevo.
+
+#### Mejoras pendientes
+
+- **Cifrado en reposo**: k3s guarda los Secrets en su base (SQLite/etcd) en base64, sin cifrar.
+  En un clúster real se activa `--secrets-encryption` (k3s) o un `EncryptionConfiguration` con
+  KMS, y se rota la clave periódicamente.
+- **Secrets como código**: hoy los crea un script. Con **Sealed Secrets** (el controlador
+  descifra en el clúster recursos `SealedSecret` que sí se pueden versionar) o **SOPS** con age/KMS
+  (ficheros cifrados en el repo, descifrados por el despliegue) quedarían auditados en git; con
+  External Secrets Operator vendrían de un gestor externo (Vault, AWS Secrets Manager).
+
+### Comprobación
+
+`make k8s-security-check` trabaja sobre el estado real del clúster:
+
+| Bloque          | Qué comprueba                                                                                                                                                                                                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Auditoría       | `enforce=restricted` en los 5 namespaces; `default-deny` completo; cada pod con política propia; ningún contenedor root, privilegiado o con capacidades; ninguna imagen `:latest`; nadie con la cuenta `default` ni token sin motivo; ninguna cuenta con `cluster-admin` ni permisos fuera de la lista |
+| `auth can-i`    | Las cuentas de las aplicaciones (y `kong-config`) no pueden leer Secrets                                                                                                                                                                                                                               |
+| Pods temporales | Un pod de `techstore-apps` sin permiso resuelve DNS pero no llega a PostgreSQL, RabbitMQ, Redis, Kong ni Order; un pod con permiso sí llega a PostgreSQL (control); un pod de otro namespace no llega a Kong, WAF, PostgreSQL, Keycloak ni Prometheus; por el Ingress todo responde 200                |
+| Pod Security    | El API server rechaza un pod que corre como root en `techstore-apps`                                                                                                                                                                                                                                   |
+| Secrets         | Nada sensible versionado; ningún valor secreto en logs ni en el repo                                                                                                                                                                                                                                   |

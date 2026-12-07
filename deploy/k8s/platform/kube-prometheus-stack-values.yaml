@@ -40,6 +40,8 @@ kubelet:
 nodeExporter:
   enabled: true
 prometheus-node-exporter:
+  # Namespace propio con Pod Security `privileged` (ver base/namespaces.yaml).
+  namespaceOverride: monitoring-nodes
   # En Docker Desktop la raíz del nodo no es un montaje compartido.
   hostRootFsMount:
     enabled: false
@@ -124,6 +126,9 @@ grafana:
     userKey: admin-user
     passwordKey: admin-password
   defaultDashboardsEnabled: false
+  # Los sidecars solo leen ConfigMaps y Secrets de `monitoring` (Role), no de todo el clúster.
+  rbac:
+    namespaced: true
   persistence:
     enabled: false
   grafana.ini:

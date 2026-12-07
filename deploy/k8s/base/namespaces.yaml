@@ -1,10 +1,15 @@
-# Un namespace por zona de confianza: las NetworkPolicies y el RBAC se definen por namespace.
+# Un namespace por zona de confianza: NetworkPolicies, Pod Security y RBAC se definen por
+# namespace. Todos exigen el nivel `restricted`, salvo monitoring-nodes.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: techstore-edge
   labels:
     techstore.dev/zone: edge
+    # Pod Security Standards: se rechaza cualquier pod que no cumpla el nivel restricted.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -12,6 +17,10 @@ metadata:
   name: techstore-apps
   labels:
     techstore.dev/zone: apps
+    # Pod Security Standards: se rechaza cualquier pod que no cumpla el nivel restricted.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -19,6 +28,10 @@ metadata:
   name: techstore-data
   labels:
     techstore.dev/zone: data
+    # Pod Security Standards: se rechaza cualquier pod que no cumpla el nivel restricted.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -26,6 +39,10 @@ metadata:
   name: techstore-identity
   labels:
     techstore.dev/zone: identity
+    # Pod Security Standards: se rechaza cualquier pod que no cumpla el nivel restricted.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -33,3 +50,20 @@ metadata:
   name: monitoring
   labels:
     techstore.dev/zone: monitoring
+    # Pod Security Standards: se rechaza cualquier pod que no cumpla el nivel restricted.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Solo node-exporter: necesita la red, los PID y el sistema de ficheros del nodo (hostNetwork,
+# hostPID, hostPath) para medirlo, y eso exige el nivel `privileged`. Se aísla en su propio
+# namespace para que `monitoring` pueda ser `restricted`.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring-nodes
+  labels:
+    techstore.dev/zone: monitoring-nodes
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged

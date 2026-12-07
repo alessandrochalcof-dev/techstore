@@ -1,0 +1,1219 @@
+# GENERADO por deploy/k8s/tools/netpol.py a partir de la matriz de flujos: no editar a mano.
+# NetworkPolicies de TechStore: denegar todo (entrada y salida) en cada namespace, DNS, y una
+# política por componente con solo sus flujos. Matriz completa en docs/kubernetes.md.
+# Denegar por defecto: ningún pod de techstore-edge recibe ni inicia conexiones salvo lo que
+# permitan las políticas siguientes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: techstore-edge
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Resolución de nombres: todos los pods pueden consultar a CoreDNS (y solo a CoreDNS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: techstore-edge
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Denegar por defecto: ningún pod de techstore-apps recibe ni inicia conexiones salvo lo que
+# permitan las políticas siguientes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: techstore-apps
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Resolución de nombres: todos los pods pueden consultar a CoreDNS (y solo a CoreDNS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: techstore-apps
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Denegar por defecto: ningún pod de techstore-data recibe ni inicia conexiones salvo lo que
+# permitan las políticas siguientes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: techstore-data
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Resolución de nombres: todos los pods pueden consultar a CoreDNS (y solo a CoreDNS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: techstore-data
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Denegar por defecto: ningún pod de techstore-identity recibe ni inicia conexiones salvo lo que
+# permitan las políticas siguientes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: techstore-identity
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Resolución de nombres: todos los pods pueden consultar a CoreDNS (y solo a CoreDNS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: techstore-identity
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Denegar por defecto: ningún pod de monitoring recibe ni inicia conexiones salvo lo que
+# permitan las políticas siguientes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Resolución de nombres: todos los pods pueden consultar a CoreDNS (y solo a CoreDNS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: catalog
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: catalog
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Kong → Catalog
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Order e Inventory → Catalog
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Order e Inventory → Catalog
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Order e Inventory → Catalog
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: seed-inventory
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # Servicios → Keycloak (JWKS)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios y seed → PostgreSQL
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Catalog y Notification → Redis
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: inventory
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Kong → Inventory (gRPC)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      ports:
+        - protocol: TCP
+          port: 50051
+    # Order → Inventory (gRPC CheckStock)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      ports:
+        - protocol: TCP
+          port: 50051
+  egress:
+    # Servicios → Keycloak (JWKS)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios y seed → PostgreSQL
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios → RabbitMQ (amqps)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 5671
+    # Order e Inventory → Catalog
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kong
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kong
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # WAF → Kong (REST y gRPC)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 9080
+  egress:
+    # Kong → Catalog
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Kong → Order y Notification
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      ports:
+        - protocol: TCP
+          port: 3000
+    # Kong → Order y Notification
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
+      ports:
+        - protocol: TCP
+          port: 3000
+    # Kong → Inventory (gRPC)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 50051
+    # Kong → Keycloak (userinfo)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kong-config
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kong-config
+  policyTypes: [Egress]
+  egress:
+    # Job kong-config → Keycloak (clave pública)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Job kong-config → API (ConfigMap kong-declarative)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mfe-cart
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-cart
+  policyTypes: [Ingress]
+  ingress:
+    # WAF → Shell y microfrontends
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mfe-catalog
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-catalog
+  policyTypes: [Ingress]
+  ingress:
+    # WAF → Shell y microfrontends
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mfe-orders
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-orders
+  policyTypes: [Ingress]
+  ingress:
+    # WAF → Shell y microfrontends
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notification
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: notification
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Kong → Order y Notification
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    # Servicios → Keycloak (JWKS)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios → RabbitMQ (amqps)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 5671
+    # Catalog y Notification → Redis
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: order
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Kong → Order y Notification
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    # Servicios → Keycloak (JWKS)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios y seed → PostgreSQL
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios → RabbitMQ (amqps)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 5671
+    # Order → Inventory (gRPC CheckStock)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 50051
+    # Order e Inventory → Catalog
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payment
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: payment
+  policyTypes: [Egress]
+  egress:
+    # Servicios y seed → PostgreSQL
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios → RabbitMQ (amqps)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 5671
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seed-catalog
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: seed-catalog
+  policyTypes: [Egress]
+  egress:
+    # Servicios y seed → PostgreSQL
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Catalog y Notification → Redis
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seed-inventory
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: seed-inventory
+  policyTypes: [Egress]
+  egress:
+    # Servicios y seed → PostgreSQL
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Order e Inventory → Catalog
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shell
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: shell
+  policyTypes: [Ingress]
+  ingress:
+    # WAF → Shell y microfrontends
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrate-catalog
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: migrate-catalog
+  policyTypes: [Egress]
+  egress:
+    # Jobs de migración → PostgreSQL
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrate-inventory
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: migrate-inventory
+  policyTypes: [Egress]
+  egress:
+    # Jobs de migración → PostgreSQL
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrate-order
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: migrate-order
+  policyTypes: [Egress]
+  egress:
+    # Jobs de migración → PostgreSQL
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrate-payment
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: migrate-payment
+  policyTypes: [Egress]
+  egress:
+    # Jobs de migración → PostgreSQL
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes: [Ingress]
+  ingress:
+    # Servicios y seed → PostgreSQL
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios y seed → PostgreSQL
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios y seed → PostgreSQL
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios y seed → PostgreSQL
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: payment
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios y seed → PostgreSQL
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: seed-catalog
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Servicios y seed → PostgreSQL
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: seed-inventory
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Jobs de migración → PostgreSQL
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: migrate-catalog
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Jobs de migración → PostgreSQL
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: migrate-inventory
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Jobs de migración → PostgreSQL
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: migrate-order
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Jobs de migración → PostgreSQL
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: migrate-payment
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Keycloak → PostgreSQL
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rabbitmq
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  policyTypes: [Ingress]
+  ingress:
+    # Servicios → RabbitMQ (amqps)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 5671
+    # Servicios → RabbitMQ (amqps)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      ports:
+        - protocol: TCP
+          port: 5671
+    # Servicios → RabbitMQ (amqps)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: payment
+      ports:
+        - protocol: TCP
+          port: 5671
+    # Servicios → RabbitMQ (amqps)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
+      ports:
+        - protocol: TCP
+          port: 5671
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  policyTypes: [Ingress]
+  ingress:
+    # Catalog y Notification → Redis
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 6379
+    # Catalog y Notification → Redis
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
+      ports:
+        - protocol: TCP
+          port: 6379
+    # Catalog y Notification → Redis
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: seed-catalog
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf
+  namespace: techstore-edge
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: waf
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Ingress → WAF (único punto de entrada)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8443
+  egress:
+    # WAF → Kong (REST y gRPC)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 9080
+    # WAF → Shell y microfrontends
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shell
+      ports:
+        - protocol: TCP
+          port: 8443
+    # WAF → Shell y microfrontends
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mfe-catalog
+      ports:
+        - protocol: TCP
+          port: 8443
+    # WAF → Shell y microfrontends
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mfe-cart
+      ports:
+        - protocol: TCP
+          port: 8443
+    # WAF → Shell y microfrontends
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mfe-orders
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+  namespace: techstore-identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Kong → Keycloak (userinfo)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Job kong-config → Keycloak (clave pública)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong-config
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios → Keycloak (JWKS)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios → Keycloak (JWKS)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios → Keycloak (JWKS)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Servicios → Keycloak (JWKS)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Ingress → Keycloak (login OIDC)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8443
+  egress:
+    # Keycloak → PostgreSQL
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
