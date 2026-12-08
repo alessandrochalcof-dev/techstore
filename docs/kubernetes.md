@@ -1,9 +1,232 @@
 # Kubernetes (k3d)
 
 Docker Compose sigue siendo el entorno de desarrollo; Kubernetes es el destino de despliegue.
-Este documento cubre el clúster local, la estructura de manifiestos y las imágenes. Los
-capa de datos y mensajería, la identidad, el gateway, el WAF y la entrada. Los servicios de
-negocio, los frontends y la observabilidad se añaden en los pasos siguientes.
+El mismo sistema (WAF, Kong, Keycloak, cinco servicios, cuatro frontends, PostgreSQL, RabbitMQ,
+Redis y la observabilidad) corre en un clúster local de k3d con 3 nodos, usando las mismas
+imágenes, la misma configuración de Kong y del WAF y el mismo realm de Keycloak.
+
+Contenido: [arquitectura](#arquitectura) · [requisitos](#requisitos) · [comandos](#comandos) ·
+[entrada](#entrada-ingress-waf-y-kong) · [datos](#datos-y-mensajería) ·
+[servicios](#servicios-y-frontends) · [observabilidad](#observabilidad-prometheus-alertmanager-y-grafana) ·
+[seguridad](#seguridad-dentro-del-clúster) · [escalado y resiliencia](#escalado-y-resiliencia) ·
+[CI](#validación-y-ci) · [resultados](#resultados-de-la-verificación-final).
+
+## Arquitectura
+
+### Nodos y namespaces
+
+Un nodo server (plano de control) y dos agents. Cada namespace es una zona de confianza con sus
+propias NetworkPolicies, su nivel de Pod Security y sus ServiceAccounts.
+
+```mermaid
+flowchart TB
+  user["Navegador · app móvil"]
+  lb["k3d-techstore-serverlb<br/>único contenedor con puertos publicados<br/>80 · 443 · 8180"]
+  user --> lb
+
+  subgraph cluster["Clúster k3d «techstore» (k3s v1.35)"]
+    direction TB
+    subgraph nodes["Nodos"]
+      direction LR
+      server["server-0<br/>plano de control<br/>+ datos (volúmenes local-path)"]
+      a0["agent-0"]
+      a1["agent-1"]
+    end
+
+    subgraph ks["kube-system (k3s)"]
+      traefik["Traefik (Ingress)"]
+      dns["CoreDNS"]
+      ms["metrics-server"]
+    end
+    subgraph edge["techstore-edge · restricted"]
+      waf["WAF ×2<br/>ModSecurity + OWASP CRS"]
+    end
+    subgraph apps["techstore-apps · restricted"]
+      kong["Kong ×2–3 (HPA)"]
+      svc["catalog ×2–4 · order ×2–4 (HPA)<br/>inventory ×2 · payment ×2 · notification ×2"]
+      fe["shell ×2 · mfe-catalog ×2<br/>mfe-cart ×2 · mfe-orders ×2"]
+    end
+    subgraph identity["techstore-identity · restricted"]
+      kc["Keycloak ×1"]
+    end
+    subgraph data["techstore-data · restricted"]
+      pg[("PostgreSQL ×1")]
+      mq{{"RabbitMQ ×1"}}
+      redis[("Redis ×1")]
+    end
+    subgraph mon["monitoring · restricted"]
+      prom["Prometheus · Alertmanager<br/>Grafana · alert-logger"]
+    end
+    subgraph monn["monitoring-nodes · privileged"]
+      ne["node-exporter (DaemonSet)"]
+    end
+    cm["cert-manager<br/>CA de TechStore → un certificado por componente"]
+  end
+
+  lb --> traefik
+  traefik --> waf
+  traefik -- ":8180" --> kc
+  waf --> kong
+  waf --> fe
+  kong --> svc
+  svc --> data
+  kc --> pg
+  prom -. "/metrics por HTTPS" .-> apps & edge & data & identity & monn
+  data -. "fijados por nodeAffinity" .- server
+```
+
+Las réplicas son las del overlay `dev`. Los componentes sin estado se reparten entre los tres
+nodos con `topologySpreadConstraints`; los tres StatefulSets viven en `server-0`.
+
+### De la petición al servicio
+
+Hay TLS en cada salto, y cada cliente valida el certificado del siguiente con la CA de TechStore
+y el nombre del Service. El navegador solo ve dos puertos: el 443 (tienda y API) y el 8180
+(Keycloak).
+
+```mermaid
+flowchart LR
+  nav["Navegador"]
+  subgraph ks["kube-system"]
+    tr["Traefik<br/>termina el TLS público (edge-tls)<br/>80 → 301 HTTPS · reintento"]
+  end
+  subgraph edge["techstore-edge"]
+    waf["WAF<br/>SQLi/XSS → 403<br/>HSTS · CSP · límites"]
+  end
+  subgraph apps["techstore-apps"]
+    kong["Kong (DB-less)<br/>JWT RS256 · rate limiting<br/>CORS · correlation-id"]
+    spa["shell · mfe-*<br/>(nginx)"]
+    cat["catalog"]
+    ord["order"]
+    notif["notification"]
+    inv["inventory"]
+    pay["payment"]
+  end
+  subgraph identity["techstore-identity"]
+    kc["Keycloak"]
+  end
+
+  nav -- "HTTPS :443" --> tr
+  nav -- "HTTPS :8180 (login OIDC + PKCE)" --> tr
+  tr -- "TLS (waf-tls)" --> waf
+  tr -- "TLS (keycloak-tls)" --> kc
+  waf -- "/ y /mfe/*" --> spa
+  waf -- "/api · gRPC" --> kong
+  kong -- "/api/products" --> cat
+  kong -- "/api/orders" --> ord
+  kong -- "/api/notifications (SSE)" --> notif
+  kong -- "/api/auth/me" --> kc
+  ord -- "HTTPS: precios" --> cat
+  ord -- "gRPC: CheckStock" --> inv
+  cat & ord & notif & inv -. "JWKS" .-> kc
+  pay ~~~ inv
+```
+
+`/metrics` no tiene ruta en el Ingress, ni en el WAF, ni en Kong: solo lo alcanza Prometheus
+desde dentro del clúster.
+
+### Flujo de una compra
+
+La saga es la misma que en Compose ([arquitectura.md](arquitectura.md#2-secuencia-de-comprar-saga-coreografiada));
+aquí se indica qué pieza de Kubernetes interviene en cada paso.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Cliente
+  participant T as Traefik (Ingress)
+  participant W as WAF (edge)
+  participant K as Kong (apps)
+  participant O as Order ×2–4
+  participant I as Inventory ×2
+  participant P as Payment ×2
+  participant N as Notification ×2
+  participant MQ as RabbitMQ (data)
+  participant DB as PostgreSQL (data)
+
+  U->>T: POST /api/orders (Bearer JWT)
+  T->>W: TLS, reintento si un pod no responde
+  W->>K: pasa el filtro de ModSecurity
+  K->>O: JWT válido · Service order (cualquier réplica)
+  O->>I: CheckStock (gRPC + TLS)
+  O->>DB: pedido PENDING + evento en el Outbox (una transacción)
+  O-->>U: 201 PENDING
+  O->>MQ: order.created (relay del Outbox)
+  MQ->>I: una réplica reserva stock (competing consumers)
+  I->>MQ: inventory.reserved
+  MQ->>P: una réplica cobra (simulado)
+  P->>MQ: payment.approved
+  MQ->>O: una réplica confirma el pedido
+  O->>MQ: order.confirmed
+  MQ->>N: todas las réplicas (cola efímera por pod)
+  N-->>U: SSE order-status CONFIRMED
+```
+
+Cada flecha entre pods de namespaces distintos, o entre componentes del mismo, necesita una
+NetworkPolicy que la permita. Si la réplica que procesaba un mensaje desaparece, RabbitMQ lo
+entrega a otra y la idempotencia (`processed_events`) evita efectos duplicados.
+
+### Flujos permitidos (NetworkPolicies)
+
+Todo está denegado por defecto (entrada y salida) en los cinco namespaces. El diagrama muestra
+los únicos flujos abiertos; la matriz completa, con puertos, está en
+[Seguridad dentro del clúster](#networkpolicies-1).
+
+```mermaid
+flowchart LR
+  ing["Traefik<br/>(kube-system)"]
+  api["API de Kubernetes"]
+  subgraph edge["techstore-edge"]
+    waf["waf"]
+  end
+  subgraph apps["techstore-apps"]
+    kong["kong"]
+    fe["shell · mfe-*"]
+    cat["catalog"]
+    ord["order"]
+    inv["inventory"]
+    pay["payment"]
+    notif["notification"]
+    kcfg["Job kong-config"]
+  end
+  subgraph identity["techstore-identity"]
+    kc["keycloak"]
+  end
+  subgraph data["techstore-data"]
+    pg[("postgres")]
+    mq{{"rabbitmq"}}
+    redis[("redis")]
+    mig["Jobs migrate-*"]
+  end
+  subgraph mon["monitoring"]
+    prom["prometheus"]
+    am["alertmanager"]
+    al["alert-logger"]
+  end
+
+  ing -- "8443" --> waf
+  ing -- "8443" --> kc
+  waf -- "8000 · 9080" --> kong
+  waf -- "8443" --> fe
+  kong --> cat & ord & notif & inv
+  kong -- "userinfo" --> kc
+  ord --> cat & inv
+  inv --> cat
+  cat & ord & inv & notif -- "JWKS" --> kc
+  cat & ord & inv & pay --> pg
+  ord & inv & pay & notif --> mq
+  cat & notif --> redis
+  kc --> pg
+  mig --> pg
+  kcfg --> kc
+  kcfg --> api
+  prom -. "solo puertos de métricas<br/>(PostgreSQL y Redis, por sus exporters)" .-> waf & kong & cat & ord & inv & pay & notif & kc & pg & mq & redis
+  prom --> am --> al
+```
+
+Lo que **no** está en el diagrama no pasa: un pod de `techstore-apps` que no sea un servicio no
+llega a PostgreSQL, un pod ajeno no llega a Kong ni al WAF, y ningún pod de aplicación llega a la
+API de Kubernetes. `make k8s-security-check` lo comprueba con pods temporales.
 
 ## Requisitos
 
@@ -276,8 +499,7 @@ Limitaciones conocidas:
 - **Rate limiting por IP**: tras el balanceador de k3d y Traefik, Kong ve la IP del proxy, no la
   del cliente, así que el límite por IP actúa como un límite global. Además es `policy: local`:
   con 2 réplicas de Kong (overlay `dev`) cada una lleva su cuenta.
-- Hasta desplegar los servicios, una ruta protegida con token válido responde 500 (Kong no
-  encuentra el servicio) y Kong registra errores al enviar trazas a Jaeger, que aún no existe.
+- Kong registra errores al enviar trazas a Jaeger, que no se despliega en el clúster.
 - La consola de administración de Keycloak queda accesible en su puerto, como en Compose.
 
 ### Comprobación de la entrada
@@ -955,3 +1177,36 @@ Dos hallazgos de las pruebas que conviene conocer:
 - **Dos réplicas de Traefik, CoreDNS y Keycloak**, y reintentos con tiempos de conexión cortos en
   todos los saltos internos (o una malla de servicios que los aplique de forma uniforme).
 - **Nodos en zonas distintas** y `topologySpreadConstraints` por zona, además de por nodo.
+
+## Validación y CI
+
+`make k8s-validate` (`deploy/k8s/scripts/validate.sh`) valida los manifiestos sin clúster:
+
+1. `kustomize build` de `overlays/dev`, `overlays/lite` y `lite` con el componente de
+   observabilidad (205, 150 y 205 recursos).
+2. **kubeconform** en modo estricto contra los esquemas de Kubernetes 1.35 y de los CRD
+   (cert-manager, Traefik, Prometheus Operator): 560 recursos válidos, 0 inválidos.
+3. **kube-linter** con las comprobaciones por defecto más las de `deploy/k8s/.kube-linter.yaml`
+   (imágenes sin `latest`, sin root, sin escalada de privilegios, raíz de solo lectura, recursos
+   declarados, ServiceAccount propia, Services, NetworkPolicies y HPA que apuntan a algo que
+   existe…): 0 errores. Las excepciones van anotadas en el propio recurso con su motivo: WAF,
+   Keycloak y RabbitMQ escriben en su sistema de ficheros raíz, y las políticas de los pods que
+   crea el chart de Prometheus no encuentran su pod en los manifiestos.
+
+Las herramientas se ejecutan como contenedores con versión fijada.
+
+En GitHub Actions (`.github/workflows/ci.yml`):
+
+| Job             | Cuándo                   | Qué hace                                                                                              |
+| --------------- | ------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `k8s-manifests` | Cada push y pull request | Comprueba que las NetworkPolicies versionadas son las que genera la matriz y ejecuta `validate.sh`.   |
+| `scan`          | Cada push y pull request | Trivy sobre las imágenes propias y las de terceros; falla por un CRITICAL con arreglo en las propias. |
+| `k8s-smoke`     | Manual (`Run workflow`)  | Crea el clúster k3d en el runner, despliega `dev` y corre `k8s-test` y `k8s-security-check`.          |
+
+`k8s-smoke` es opcional porque tarda unos 30 minutos y ocupa casi toda la memoria de un runner
+estándar. Está definido pero **no se ha ejecutado todavía en GitHub**: solo se puede lanzar a mano
+desde la rama por defecto. Lo que hace es lo mismo que la verificación local de abajo.
+
+## Resultados de la verificación final
+
+@@VERIFICACION@@

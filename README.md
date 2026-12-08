@@ -468,12 +468,41 @@ define `CheckStock`, `ReserveStock` y `ReleaseStock`.
 
 ## Kubernetes (k3d)
 
-Compose es el entorno de desarrollo; Kubernetes, el destino de despliegue. Con el stack de
-Compose abajo (`make down`): `make k8s-up` crea el clúster local de 3 nodos, `make k8s-build`
-construye e importa las imágenes, `make k8s-deploy` despliega todo (datos, Keycloak, servicios,
-frontends, Kong, WAF e Ingress), `make k8s-test` corre las pruebas de humo y el E2E de Playwright
-contra el clúster y `make k8s-status` resume su estado. Requisitos, variables
-(`PUBLIC_HOST`, modo LAN) y pruebas en [docs/kubernetes.md](docs/kubernetes.md).
+Compose es el entorno de desarrollo; Kubernetes, el destino de despliegue. El mismo sistema corre
+en un clúster local de k3d (1 server + 2 agents) con las mismas imágenes y la misma configuración
+de Kong, del WAF y de Keycloak. Con el stack de Compose abajo (`make down`):
+
+```bash
+make k8s-up        # clúster de 3 nodos
+make k8s-build     # 9 imágenes con tag <versión>-<commit>, importadas en los nodos
+make k8s-deploy    # cert-manager, Secrets, datos, Keycloak, servicios, frontends, Kong, WAF, Ingress y Prometheus
+make k8s-test      # pruebas de humo y E2E de Playwright contra https://localhost
+```
+
+| Qué hay en el clúster         | Cómo                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| Entrada                       | Ingress (Traefik) → WAF (ModSecurity + CRS) → Kong → servicios, con TLS verificado en cada salto |
+| Certificados                  | cert-manager con la CA de TechStore: un certificado por componente                               |
+| Seguridad                     | NetworkPolicies «denegar todo» + matriz de flujos, Pod Security `restricted`, RBAC mínimo, Trivy |
+| Autoescalado                  | HPA por CPU en Order, Catalog y Kong (mínimo 2 réplicas)                                         |
+| Observabilidad                | kube-prometheus-stack: Prometheus, Alertmanager y Grafana con los mismos dashboards y alertas    |
+| Actualizaciones sin caída     | `maxSurge: 1`, `maxUnavailable: 0`, `preStop` y readiness                                        |
+| Tolerancia a la caída de nodo | 2 réplicas repartidas de cada componente sin estado y reprogramación a los 30 s                  |
+
+Comprobaciones y demos, cada una con un solo comando:
+
+| Comando                                    | Qué demuestra                                                                      |
+| ------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `make k8s-security-check`                  | Políticas de red con pods temporales, pods sin root, sin `:latest`, RBAC y Secrets |
+| `make k8s-data-test` · `k8s-edge-test`     | TLS de datos y mensajería · Ingress, WAF, login PKCE y JWT                         |
+| `make k8s-monitor-test` · `k8s-alert-test` | Targets en `up` y dashboards con datos · alerta disparada y registrada             |
+| `make k8s-demo-hpa`                        | Carga con k6: las réplicas suben y vuelven al mínimo                               |
+| `make k8s-demo-rollout`                    | Versión nueva y rollback con compras continuas, sin un solo error                  |
+| `make k8s-demo-failover`                   | Se detiene un nodo y la tienda sigue vendiendo                                     |
+| `make k8s-validate` · `k8s-scan`           | kustomize + kubeconform + kube-linter · Trivy (también en CI)                      |
+
+Arquitectura con diagramas, requisitos, modo LAN (`PUBLIC_HOST`), resultados medidos y
+limitaciones en [docs/kubernetes.md](docs/kubernetes.md).
 
 ## App móvil (Android e iOS)
 
