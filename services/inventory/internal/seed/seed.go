@@ -5,6 +5,7 @@ package seed
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -60,6 +61,11 @@ func Stock(ctx context.Context, store *stock.Store, catalogURL string) (int, int
 			total++
 		}
 		if page >= p.TotalPages {
+			// Un catálogo vacío significa que su seed aún no ha corrido: se devuelve error para
+			// que quien lo lanza (el Job de Kubernetes) reintente, en vez de terminar sin stock.
+			if total == 0 {
+				return 0, 0, errors.New("el catálogo no tiene productos todavía (¿falta su seed?)")
+			}
 			return inserted, total, nil
 		}
 	}
