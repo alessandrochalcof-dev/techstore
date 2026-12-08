@@ -164,19 +164,41 @@ demo_rollout() {
 }
 
 # --- 3. Caída de un nodo ----------------------------------------------------------------------
-# Nodo agent a detener: el que no aloja datos (StatefulSets) ni piezas de una sola réplica
-# (Traefik, CoreDNS, Keycloak). Si se detuviera uno de esos, la demo mediría la caída de esa
-# pieza y no la de un nodo de aplicación: ver "Qué sobrevive" en docs/kubernetes.md.
+# Piezas de una sola réplica que no son de la aplicación o no se pueden duplicar aquí: Traefik,
+# CoreDNS y Keycloak. Si el nodo que se detiene aloja una, la demo mediría la caída de esa pieza
+# y no la de un nodo de aplicación (ver "Qué sobrevive" en docs/kubernetes.md).
+singletons_on() { # nodo → "namespace/pod" de cada pieza única que corre en él
+  k get pods -A --field-selector "spec.nodeName=$1" --no-headers -o 'custom-columns=NS:.metadata.namespace,POD:.metadata.name' |
+    awk '$1 == "kube-system" && $2 ~ /^(traefik|coredns)-/ || $1 == "techstore-identity" && $2 ~ /^keycloak-/ {print $1 "/" $2}'
+}
+
+# Nodo agent a detener: el que aloja menos piezas únicas (nunca el server, que tiene los datos).
 pick_node() {
-  local node critical
-  critical="$(
-    k get pods -A -o 'jsonpath={range .items[*]}{.spec.nodeName} {.metadata.namespace}/{.metadata.name} {.metadata.ownerReferences[0].kind}{"\n"}{end}' |
-      awk '$3 == "StatefulSet" && $2 ~ /^techstore-data\// || $2 ~ /^kube-system\/(traefik|coredns)-/ || $2 ~ /^techstore-identity\/keycloak-/ {print $1}' | sort -u
-  )"
+  local node best="" count best_count=99
   for node in $(cluster_nodes | grep -- '-agent-' | sort); do
-    grep -qx "$node" <<<"$critical" || { echo "$node"; return 0; }
+    count="$(singletons_on "$node" | wc -l)"
+    if ((count < best_count)); then best=$node best_count=$count; fi
   done
-  return 1
+  echo "$best"
+}
+
+# Saca del nodo las piezas únicas antes de empezar: se impide programar pods nuevos en él
+# (cordon), se borran esos pods para que se recreen en otro nodo y se vuelve a permitir.
+evacuate_singletons() {
+  local node=$1 item ns
+  [[ -n "$(singletons_on "$node")" ]] || return 0
+  hr "preparación: $node aloja piezas de una sola réplica; se mueven a otro nodo antes de la demo"
+  k cordon "$node" >/dev/null
+  for item in $(singletons_on "$node"); do
+    log "  moviendo $item"
+    k -n "${item%%/*}" delete pod "${item##*/}" --wait=false >/dev/null
+  done
+  for ns in kube-system/traefik kube-system/coredns techstore-identity/keycloak; do
+    k -n "${ns%%/*}" rollout status "deploy/${ns##*/}" --timeout=300s >/dev/null
+  done
+  k uncordon "$node" >/dev/null
+  [[ -z "$(singletons_on "$node")" ]] || die "no se pudieron mover las piezas únicas fuera de $node"
+  sleep 10
 }
 
 unavailable_deployments() {
@@ -214,10 +236,12 @@ pods_per_node() {
 demo_failover() {
   local node="${K8S_DEMO_NODE:-}" max_failed="${K8S_DEMO_MAX_FAILED_PERCENT:-25}" stopped_at stopped_iso state
   load_test_credentials
-  if [[ -z "$node" ]]; then
-    node="$(pick_node)" || die "los dos agents alojan datos, Traefik, CoreDNS o Keycloak: elige uno con K8S_DEMO_NODE=k3d-$CLUSTER-agent-N sabiendo que la tienda se interrumpirá"
-  fi
+  [[ -n "$node" ]] || node="$(pick_node)"
   cluster_nodes | grep -qx "$node" || die "no existe el nodo $node"
+  [[ "$node" == *-agent-* ]] || die "$node no es un nodo agent (el server aloja los datos y el plano de control)"
+  trap 'k uncordon "$node" >/dev/null 2>&1 || true' EXIT
+  evacuate_singletons "$node"
+  trap - EXIT
   [[ -z "$(unavailable_deployments)" ]] || die "hay Deployments sin todas sus réplicas antes de empezar: $(unavailable_deployments)"
 
   if (($(pods_per_node | awk -v n="$node" '$1 == n {print $2}') + 0 < 5)); then

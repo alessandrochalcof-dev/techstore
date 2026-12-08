@@ -1046,7 +1046,8 @@ después, hasta que las réplicas vuelven al mínimo. Variables: `RATE` (pedidos
 Medido con los valores por defecto: Order pasó de 2 a 4 réplicas (CPU al 200–300 % de lo pedido) y
 Kong de 2 a 3; Catalog se quedó en 2 (no superó el 50 %). k6 creó 2510 pedidos (13,8 por segundo)
 sin ningún 5xx, con 178 respuestas 429 del límite de Kong y un p95 de 539 ms. Unos 4 minutos
-después de terminar la carga, las réplicas habían vuelto al mínimo.
+después de terminar la carga, las réplicas habían vuelto al mínimo. En la verificación final
+(2637 pedidos) hubo un único 5xx entre 2693 peticiones, mientras se añadían réplicas.
 
 El arranque de un proceso Node gasta más CPU que su `request`, así que tras un despliegue Order
 puede quedar unos minutos con réplicas de más. La demo espera a que los HPA vuelvan al mínimo
@@ -1100,8 +1101,9 @@ Qué se configuró para que la tienda aguante la pérdida de un nodo agent:
   conexión con un pod del WAF que no responde y reintenta con otro; el WAF espera 3 s a Kong y
   Kong 2 s a los servicios, con reintentos.
 
-`make k8s-demo-failover` elige el agent que no aloja datos, Traefik ni CoreDNS
-(`K8S_DEMO_NODE` para forzar otro), repone el stock, lanza una compra por segundo con pago
+`make k8s-demo-failover` elige el agent con menos piezas de una sola réplica (Traefik, CoreDNS y
+Keycloak; `K8S_DEMO_NODE` para forzar otro) y, si aloja alguna, la mueve antes a otro nodo
+(`cordon`, borrar el pod, `uncordon`). Después guarda y sube el stock, lanza una compra por segundo con pago
 aprobado, hace `docker stop` del nodo, muestra cada 10 s el estado del nodo y los Deployments
 incompletos, lista los pods creados en los otros nodos, hace `docker start` y resume el resultado.
 Cada compra se intenta una sola vez: lo que cuenta como fallo es lo que vería un cliente sin
@@ -1118,7 +1120,7 @@ Resultados medidos el 2026-12-07 (laptop, overlay `dev`, 1 compra por segundo):
 | Réplicas completas (y vuelta del nodo) | ~45 s    | 44                | 0        |
 
 En total, 113 de 119 compras aceptadas (5 % de fallos) y las 113 terminaron en CONFIRMED. En
-otras ejecuciones la ventana de detección dejó entre 6 y 16 fallos, casi todos 504 del WAF, cuyo
+otras ejecuciones la ventana de detección dejó entre 6 y 18 fallos, casi todos 504 del WAF, cuyo
 salto hacia Kong no reintenta. Antes de acortar la detección y los tiempos de conexión, la misma
 prueba dejaba 42 fallos en 50 s. El número varía con qué réplicas tocaban al nodo detenido.
 
@@ -1126,7 +1128,8 @@ Dos hallazgos de las pruebas que conviene conocer:
 
 - Si el nodo detenido aloja **Keycloak**, los pods que se recrean no pueden descargar las claves
   de firma (JWKS) hasta que Keycloak vuelve en otro nodo (unos 2 minutos) y responden 401. En esa
-  prueba fallaron 18 compras más. La demo evita ese nodo; la solución real son dos réplicas.
+  prueba fallaron 18 compras más. La demo saca antes a Keycloak del nodo; la solución real son
+  dos réplicas.
 - Tras abortar la demo a medias, el nodo vuelve vacío. La demo lo detecta y reparte los pods
   antes de empezar, y al terminar siempre reinicia los Deployments para dejarlos repartidos.
 
@@ -1159,7 +1162,7 @@ Dos hallazgos de las pruebas que conviene conocer:
 - **Piezas únicas del sistema**: Traefik, CoreDNS y metrics-server tienen una réplica y la
   tolerancia por defecto de 5 minutos. Si el nodo caído aloja Traefik, la entrada se corta hasta
   que se recrea; si aloja CoreDNS, fallan las resoluciones de nombres nuevas. Por eso la demo
-  evita ese nodo.
+  las mueve a otro nodo antes de empezar.
 - **Las conexiones SSE** abiertas contra una réplica de Notification del nodo caído se cortan; el
   navegador se reconecta a otra réplica.
 - **El reparto de pods** no se rehace solo cuando el nodo vuelve: los pods se quedan donde se
@@ -1209,4 +1212,39 @@ desde la rama por defecto. Lo que hace es lo mismo que la verificación local de
 
 ## Resultados de la verificación final
 
-@@VERIFICACION@@
+Verificación desde cero del 2026-12-07 sobre el commit que se fusiona, en una laptop con Windows 11
+y Docker Desktop (WSL2, ~11,5 GiB), overlay `dev`:
+
+```bash
+make k8s-down && make k8s-up && make k8s-build && make k8s-deploy && make k8s-test
+make k8s-security-check && make k8s-data-test && make k8s-edge-test && make k8s-monitor-test
+make k8s-demo-rollout && make k8s-demo-failover && make k8s-demo-hpa
+```
+
+| Comprobación                                                                                                                     | Resultado    |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `make k8s-down`, `k8s-up`, `k8s-build`, `k8s-deploy` (clúster nuevo, todo desplegado)                                            | ✅           |
+| `make k8s-test`: pods sanos y endurecidos, entrada, saga, réplicas, app móvil y Playwright                                       | ✅           |
+| `make k8s-security-check`: NetworkPolicies con pods temporales, sin root, sin `:latest`, RBAC, Secrets                           | ✅           |
+| `make k8s-data-test`: TLS verificado en PostgreSQL, RabbitMQ y Redis; rechazo sin la CA                                          | ✅           |
+| `make k8s-edge-test`: HTTP → HTTPS, cabeceras, login PKCE, 401 sin token, 403 del WAF                                            | ✅           |
+| `make k8s-monitor-test`: targets en `up` por HTTPS con la CA, reglas, dashboards con datos                                       | ✅           |
+| `make k8s-demo-rollout`: 159 compras durante la actualización y el rollback de Order, 0 errores                                  | ✅           |
+| `make k8s-demo-failover`: 118 de 136 compras aceptadas con un nodo detenido (18 fallidas)                                        | ✅           |
+| `make k8s-demo-hpa`: réplicas totales de 6 a 9 bajo carga y de vuelta a 6; 2637 pedidos creados y 1 error 5xx de 2693 peticiones | ✅           |
+| `make k8s-validate`: kustomize (3 variantes), kubeconform (560 recursos válidos), kube-linter (0 errores)                        | ✅           |
+| `make k8s-scan`: imágenes propias con 0 CRITICAL y 0 HIGH                                                                        | ✅ (paso K6) |
+
+Detalle de la caída de un nodo en esta ejecución: nodo detenido en el segundo 16 del bucle · NotReady en el 45 · réplicas completas en el 92.
+
+| Fase                         | Resultado                 |
+| ---------------------------- | ------------------------- |
+| Hasta detectar el nodo caído | 11 aceptadas, 18 fallidas |
+| Mientras se recrean los pods | 47 aceptadas, 0 fallidas  |
+| Con las réplicas completas   | 45 aceptadas, 0 fallidas  |
+
+Estado final de los pedidos de esa demo: `{"CONFIRMED":118}`.
+
+No verificado en esta pasada: `make k8s-alert-test` (probado en el paso K5), el overlay `lite`
+desplegado (solo se valida su `kustomize build`), el modo LAN (`PUBLIC_HOST` con una IP), la caída
+del nodo server y el job `k8s-smoke` en GitHub Actions.
