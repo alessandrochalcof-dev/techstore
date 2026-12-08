@@ -1,0 +1,32 @@
+# kube-linter: las comprobaciones por defecto más las opcionales de `include`.
+# Las excepciones puntuales van como anotación `ignore-check.kube-linter.io/<check>` en el
+# propio recurso, con su motivo (WAF, Keycloak y RabbitMQ necesitan escribir en su raíz).
+checks:
+  include:
+    - default-service-account
+    - docker-sock
+    - drop-net-raw-capability
+    - env-var-secret
+    - host-ipc
+    - host-network
+    - host-pid
+    - latest-tag
+    - mismatching-selector
+    - no-read-only-root-fs
+    - non-existent-service-account
+    - privilege-escalation-container
+    - privileged-container
+    - run-as-non-root
+    - sensitive-host-mounts
+    - unset-cpu-requirements
+    - unset-memory-requirements
+    - dangling-service
+    - dangling-networkpolicy
+    - dangling-horizontalpodautoscaler
+    - duplicate-env-var
+    - invalid-target-ports
+    - pdb-max-unavailable
+  exclude:
+    # El reparto entre nodos se hace con topologySpreadConstraints (ScheduleAnyway), no con
+    # anti-afinidad: así los pods se pueden reprogramar cuando cae un nodo.
+    - no-anti-affinity

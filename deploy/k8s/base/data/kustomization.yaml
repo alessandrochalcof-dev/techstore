@@ -1,0 +1,31 @@
+# Capa de datos y mensajería (namespace techstore-data). Los ficheros de infra/ son los mismos
+# de Compose: requieren `kubectl kustomize --load-restrictor LoadRestrictionsNone`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - certificates.yaml
+  - postgres.yaml
+  - rabbitmq.yaml
+  - redis.yaml
+  - migrations.yaml
+
+# El sufijo con el hash del contenido reinicia el StatefulSet cuando cambia la configuración.
+configMapGenerator:
+  - name: postgres-config
+    namespace: techstore-data
+    files:
+      - pg_hba.conf=../../../../infra/postgres/pg_hba.conf
+  - name: postgres-initdb
+    namespace: techstore-data
+    files:
+      - 01-init-databases.sh=../../../../infra/postgres/init-databases.sh
+  - name: rabbitmq-config
+    namespace: techstore-data
+    files:
+      - rabbitmq/rabbitmq.conf
+      - rabbitmq/enabled_plugins
+  - name: rabbitmq-topology
+    namespace: techstore-data
+    files:
+      - rabbitmq/10-topology.json

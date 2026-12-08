@@ -36,6 +36,8 @@ COPY apps/${APP} apps/${APP}
 RUN pnpm --filter "@techstore/${APP}" build && mv apps/${APP}/dist /out
 
 FROM nginx:1.27-alpine AS runtime
+# Parches de seguridad de los paquetes de Alpine publicados después de la imagen base.
+RUN apk upgrade --no-cache
 COPY infra/nginx/spa.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /out /usr/share/nginx/html
 # Solo HTTPS (el WAF valida este certificado con la CA local); certificado montado en runtime.

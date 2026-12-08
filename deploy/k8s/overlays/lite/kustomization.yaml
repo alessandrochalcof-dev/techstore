@@ -1,0 +1,24 @@
+# Overlay lite: réplicas en 1 y sin observabilidad pesada (sin kube-prometheus-stack, Jaeger ni
+# cAdvisor); metrics-server se mantiene para el HPA (≈ 3,5 GiB de RAM).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+labels:
+  - pairs:
+      techstore.dev/overlay: lite
+
+# La observabilidad es opcional aquí: `K8S_OBSERVABILITY=true make k8s-deploy` añade el
+# componente ../../components/observability e instala kube-prometheus-stack.
+
+# Para ahorrar memoria, el HPA parte de 1 réplica en lugar de 2 (con una sola réplica no hay
+# tolerancia a la caída de un nodo: las demos de K7 están pensadas para el overlay dev).
+patches:
+  - target:
+      kind: HorizontalPodAutoscaler
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1

@@ -16,7 +16,7 @@ export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
     ssl: db.ssl ?? false,
     entities: [Payment, OutboxEvent, ProcessedEvent],
     migrations: [CreatePayments1733443200000, AddOutboxTraceContext1764892800000],
-    migrationsRun: true,
+    migrationsRun: db.migrationsRun ?? true,
     synchronize: false,
   };
 }

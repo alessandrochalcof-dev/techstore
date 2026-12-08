@@ -1,0 +1,96 @@
+# Certificados de servidor de los exporters y de alert-logger: /metrics y el webhook solo por HTTPS.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: postgres-exporter-tls
+  namespace: techstore-data
+spec:
+  secretName: postgres-exporter-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - postgres-exporter
+    - postgres-exporter.techstore-data
+    - postgres-exporter.techstore-data.svc
+    - postgres-exporter.techstore-data.svc.cluster.local
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: redis-exporter-tls
+  namespace: techstore-data
+spec:
+  secretName: redis-exporter-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - redis-exporter
+    - redis-exporter.techstore-data
+    - redis-exporter.techstore-data.svc
+    - redis-exporter.techstore-data.svc.cluster.local
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: waf-log-exporter-tls
+  namespace: techstore-edge
+spec:
+  secretName: waf-log-exporter-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - waf-log-exporter
+    - waf-log-exporter.techstore-edge
+    - waf-log-exporter.techstore-edge.svc
+    - waf-log-exporter.techstore-edge.svc.cluster.local
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: alert-logger-tls
+  namespace: monitoring
+spec:
+  secretName: alert-logger-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - alert-logger
+    - alert-logger.monitoring
+    - alert-logger.monitoring.svc
+    - alert-logger.monitoring.svc.cluster.local
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca

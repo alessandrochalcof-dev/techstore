@@ -439,6 +439,13 @@ services:
       MODSEC_AUDIT_LOG_FORMAT: JSON
       MODSEC_AUDIT_LOG: /dev/stdout
       KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8180}
+      # Nombres de los upstreams y destino del log de métricas (marcadores de la plantilla).
+      KONG_HOST: kong
+      SHELL_HOST: shell
+      MFE_CATALOG_HOST: mfe-catalog
+      MFE_CART_HOST: mfe-cart
+      MFE_ORDERS_HOST: mfe-orders
+      WAF_STATUS_ACCESS_LOG: syslog:server=waf-log-exporter:5514,tag=waf,nohostname techstore_status
     volumes:
       - ./waf/default.conf.template:/etc/nginx/templates/conf.d/default.conf.template:ro
       - ./waf/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:/opt/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro

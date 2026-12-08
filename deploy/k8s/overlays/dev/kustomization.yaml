@@ -1,0 +1,83 @@
+# Overlay dev: réplicas y observabilidad completas (≈ 6–7 GiB de RAM).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+# Prometheus, Alertmanager y Grafana (kube-prometheus-stack) con todo lo de TechStore.
+components:
+  - ../../components/observability
+
+labels:
+  - pairs:
+      techstore.dev/overlay: dev
+
+# Dos réplicas de cada componente sin estado, repartidas entre nodos con
+# topologySpreadConstraints: la caída de un nodo no deja a ninguno sin pods. Kong, Catalog y Order
+# no aparecen aquí porque sus réplicas (mínimo 2) las gestiona el HPA.
+patches:
+  - target:
+      kind: Deployment
+      name: waf
+      namespace: techstore-edge
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: inventory
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: payment
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: notification
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: shell
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: mfe-catalog
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: mfe-cart
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: mfe-orders
+      namespace: techstore-apps
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2

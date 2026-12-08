@@ -1,0 +1,475 @@
+# Frontends web (namespace techstore-apps): el Shell y los tres microfrontends, cada uno un nginx
+# estático por HTTPS :8443 que solo recibe tráfico del WAF. Las URLs públicas van dentro del
+# bundle (se fijan en `make k8s-build` según PUBLIC_HOST). nginx corre con el usuario 101 de la
+# imagen, sin root y con la raíz de solo lectura. El Shell lleva 2 réplicas en el overlay dev.
+apiVersion: v1
+kind: Service
+metadata:
+  name: shell
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: shell
+spec:
+  selector:
+    app.kubernetes.io/name: shell
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shell
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: shell
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shell
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shell
+        app.kubernetes.io/component: frontend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      serviceAccountName: shell
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: shell
+      containers:
+        - name: shell
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/shell:0.0.0-unset
+          ports:
+            - name: https
+              containerPort: 8443
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            # nginx sin root y con la raíz de solo lectura: PID y cachés en volúmenes temporales.
+            - { name: run, mountPath: /run }
+            - { name: cache, mountPath: /var/cache/nginx }
+      volumes:
+        - name: tls
+          secret:
+            secretName: shell-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: run
+          emptyDir: { sizeLimit: 1Mi }
+        - name: cache
+          emptyDir: { sizeLimit: 32Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shell
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shell
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mfe-catalog
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: mfe-catalog
+spec:
+  selector:
+    app.kubernetes.io/name: mfe-catalog
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mfe-catalog
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: mfe-catalog
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-catalog
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mfe-catalog
+        app.kubernetes.io/component: frontend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      serviceAccountName: mfe-catalog
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: mfe-catalog
+      containers:
+        - name: mfe-catalog
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/mfe-catalog:0.0.0-unset
+          ports:
+            - name: https
+              containerPort: 8443
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            # nginx sin root y con la raíz de solo lectura: PID y cachés en volúmenes temporales.
+            - { name: run, mountPath: /run }
+            - { name: cache, mountPath: /var/cache/nginx }
+      volumes:
+        - name: tls
+          secret:
+            secretName: mfe-catalog-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: run
+          emptyDir: { sizeLimit: 1Mi }
+        - name: cache
+          emptyDir: { sizeLimit: 32Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mfe-catalog
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-catalog
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mfe-cart
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: mfe-cart
+spec:
+  selector:
+    app.kubernetes.io/name: mfe-cart
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mfe-cart
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: mfe-cart
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-cart
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mfe-cart
+        app.kubernetes.io/component: frontend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      serviceAccountName: mfe-cart
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: mfe-cart
+      containers:
+        - name: mfe-cart
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/mfe-cart:0.0.0-unset
+          ports:
+            - name: https
+              containerPort: 8443
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            # nginx sin root y con la raíz de solo lectura: PID y cachés en volúmenes temporales.
+            - { name: run, mountPath: /run }
+            - { name: cache, mountPath: /var/cache/nginx }
+      volumes:
+        - name: tls
+          secret:
+            secretName: mfe-cart-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: run
+          emptyDir: { sizeLimit: 1Mi }
+        - name: cache
+          emptyDir: { sizeLimit: 32Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mfe-cart
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-cart
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mfe-orders
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: mfe-orders
+spec:
+  selector:
+    app.kubernetes.io/name: mfe-orders
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mfe-orders
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: mfe-orders
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-orders
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mfe-orders
+        app.kubernetes.io/component: frontend
+        app.kubernetes.io/part-of: techstore
+    spec:
+      serviceAccountName: mfe-orders
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: mfe-orders
+      containers:
+        - name: mfe-orders
+          # El tag lo fija `make k8s-deploy` con el del último `make k8s-build`.
+          image: techstore/mfe-orders:0.0.0-unset
+          ports:
+            - name: https
+              containerPort: 8443
+          startupProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: https, scheme: HTTPS }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tls, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            # nginx sin root y con la raíz de solo lectura: PID y cachés en volúmenes temporales.
+            - { name: run, mountPath: /run }
+            - { name: cache, mountPath: /var/cache/nginx }
+      volumes:
+        - name: tls
+          secret:
+            secretName: mfe-orders-tls
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: server.crt }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: run
+          emptyDir: { sizeLimit: 1Mi }
+        - name: cache
+          emptyDir: { sizeLimit: 32Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mfe-orders
+  namespace: techstore-apps
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mfe-orders

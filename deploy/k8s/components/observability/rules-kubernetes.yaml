@@ -1,0 +1,56 @@
+# Alertas propias de Kubernetes (métricas de kube-state-metrics). Las de TechStore de siempre
+# (infra/prometheus/rules/*.yml) las convierte `make k8s-deploy` en PrometheusRule sin copiarlas.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: techstore-kubernetes
+  namespace: monitoring
+spec:
+  groups:
+    - name: techstore-kubernetes
+      rules:
+        - alert: PodCrashLooping
+          expr: |
+            max by (namespace, pod, container) (
+              kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff", namespace=~"techstore-.+|monitoring"}
+            ) == 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: 'Pod en CrashLoopBackOff: {{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }})'
+            description: 'El contenedor se reinicia una y otra vez: kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} --previous'
+
+        - alert: NodeNotReady
+          expr: kube_node_status_condition{condition="Ready", status="true"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: 'Nodo no disponible: {{ $labels.node }}'
+            description: 'El nodo lleva más de 1 minuto sin estar Ready; sus pods se reprograman en los demás.'
+
+        # Menos réplicas disponibles que las pedidas (no salta al escalar a 0 a propósito).
+        - alert: DeploymentReplicasMismatch
+          expr: |
+            kube_deployment_spec_replicas{namespace=~"techstore-.+|monitoring"}
+              != kube_deployment_status_replicas_available{namespace=~"techstore-.+|monitoring"}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{ $labels.namespace }}/{{ $labels.deployment }} no tiene todas sus réplicas disponibles'
+            description: 'Lleva 5 minutos con menos réplicas disponibles que las deseadas.'
+
+        - alert: HPAMaxedOut
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas
+              == kube_horizontalpodautoscaler_spec_max_replicas
+            and kube_horizontalpodautoscaler_spec_max_replicas
+              > kube_horizontalpodautoscaler_spec_min_replicas
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'HPA {{ $labels.namespace }}/{{ $labels.horizontalpodautoscaler }} en su máximo de réplicas'
+            description: 'Lleva 10 minutos en el máximo: la carga supera lo que el autoescalado puede absorber.'

@@ -1,0 +1,10 @@
+# Emisor de todos los certificados internos: firma con la CA de desarrollo (infra/certs), que
+# `make k8s-deploy` carga como Secret techstore-ca en el namespace cert-manager. Es la misma CA
+# de Compose, así que el navegador y el celular que ya confían en ella no notan el cambio.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: techstore-ca
+spec:
+  ca:
+    secretName: techstore-ca

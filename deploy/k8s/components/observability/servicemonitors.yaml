@@ -1,0 +1,249 @@
+# ServiceMonitors de TechStore. Todo endpoint HTTPS se valida con la CA (ConfigMap techstore-ca
+# del namespace) y el nombre del certificado; nunca insecureSkipVerify. Nodos, kubelet/cAdvisor y
+# kube-state-metrics los trae kube-prometheus-stack.
+# Servicios de TechStore: mismo job (`services`) y etiqueta `service` que en Compose, para que
+# reglas y dashboards sirvan sin cambios. La etiqueta `service` la pone el operador (nombre del
+# Service); las réplicas se descubren por los Endpoints.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: catalog
+  namespace: techstore-apps
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog
+  endpoints:
+    - port: https
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: catalog
+      honorLabels: true
+      relabelings:
+        - { targetLabel: job, replacement: services }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: inventory
+  namespace: techstore-apps
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inventory
+  endpoints:
+    - port: https
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: inventory
+      honorLabels: true
+      relabelings:
+        - { targetLabel: job, replacement: services }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: order
+  namespace: techstore-apps
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order
+  endpoints:
+    - port: https
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: order
+      honorLabels: true
+      relabelings:
+        - { targetLabel: job, replacement: services }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: payment
+  namespace: techstore-apps
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payment
+  endpoints:
+    - port: https
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: payment
+      honorLabels: true
+      relabelings:
+        - { targetLabel: job, replacement: services }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: notification
+  namespace: techstore-apps
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notification
+  endpoints:
+    - port: https
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: notification
+      honorLabels: true
+      relabelings:
+        - { targetLabel: job, replacement: services }
+---
+# Kong: plugin prometheus en el Status API (HTTPS).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kong
+  namespace: techstore-apps
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kong
+  endpoints:
+    - port: status
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: kong
+      relabelings:
+        - { targetLabel: job, replacement: kong }
+---
+# Keycloak: interfaz de gestión (9000), HTTP solo dentro del clúster, como en Compose (decisión 103).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: keycloak
+  namespace: techstore-identity
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  endpoints:
+    - port: management
+      relabelings:
+        - { targetLabel: job, replacement: keycloak }
+---
+# RabbitMQ: métricas agregadas y por cola (incluidas las DLQ).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rabbitmq
+  namespace: techstore-data
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  endpoints:
+    - port: metrics
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: rabbitmq
+      relabelings:
+        - { targetLabel: job, replacement: rabbitmq }
+    - port: metrics
+      path: /metrics/detailed
+      params:
+        family: [queue_coarse_metrics]
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: rabbitmq
+      relabelings:
+        - { targetLabel: job, replacement: rabbitmq-queues }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: postgres-exporter
+  namespace: techstore-data
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres-exporter
+  endpoints:
+    - port: metrics
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: postgres-exporter
+      relabelings:
+        - { targetLabel: job, replacement: postgres }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis-exporter
+  namespace: techstore-data
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis-exporter
+  endpoints:
+    - port: metrics
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: redis-exporter
+      relabelings:
+        - { targetLabel: job, replacement: redis }
+---
+# WAF: nginx-prometheus-exporter como sidecar de cada réplica (stub_status por localhost).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: waf
+  namespace: techstore-edge
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: waf
+  endpoints:
+    - port: metrics
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: waf
+      relabelings:
+        - { targetLabel: job, replacement: waf }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: waf-log-exporter
+  namespace: techstore-edge
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: waf-log-exporter
+  endpoints:
+    - port: metrics
+      scheme: https
+      tlsConfig:
+        ca:
+          configMap: { name: techstore-ca, key: ca.crt }
+        serverName: waf-log-exporter
+      honorLabels: true
+      relabelings:
+        - { targetLabel: job, replacement: waf-responses }

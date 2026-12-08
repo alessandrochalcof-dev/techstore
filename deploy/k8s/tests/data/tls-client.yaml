@@ -1,0 +1,93 @@
+# Cliente desechable para `make k8s-data-test`: un contenedor con psql y otro con openssl,
+# ambos con la CA de TechStore montada y un volumen para generar una CA ajena.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tls-client
+  namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: tls-client
+    techstore.dev/component: test
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 1
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: psql
+      image: postgres:16-alpine
+      command: [sleep, '900']
+      env:
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { cpu: 200m, memory: 96Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - { name: ca, mountPath: /etc/techstore/tls, readOnly: true }
+        - { name: work, mountPath: /work }
+    - name: openssl
+      image: rabbitmq:3.13-management-alpine
+      command: [sleep, '900']
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { cpu: 200m, memory: 96Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - { name: ca, mountPath: /etc/techstore/tls, readOnly: true }
+        - { name: work, mountPath: /work }
+  volumes:
+    - name: ca
+      configMap:
+        name: techstore-ca
+    - name: work
+      emptyDir: {}
+---
+# Con default-deny en el namespace, el cliente de pruebas necesita permiso explícito. Estas dos
+# políticas existen solo mientras dura `make k8s-data-test` (se borran con el pod).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tls-client-test-egress
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tls-client
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tls-client-test-ingress
+  namespace: techstore-data
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tls-client

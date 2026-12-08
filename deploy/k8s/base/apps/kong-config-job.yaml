@@ -1,0 +1,140 @@
+# Kong OSS no lee una JWKS: necesita la clave pública RS256 del realm en su configuración.
+# Este Job hace lo mismo que el entrypoint de Compose (mismo script, gateway/docker-entrypoint.sh):
+# la descarga de Keycloak por HTTPS validando la CA, completa gateway/kong.yml y publica el
+# resultado como ConfigMap kong-declarative. Si cambió, reinicia Kong. Solo contiene datos
+# públicos (clave pública, CA y emisor). Se ejecuta en cada `make k8s-deploy`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kong-config
+  namespace: techstore-apps
+---
+# RBAC mínimo: solo ese ConfigMap y solo ese Deployment.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kong-config
+  namespace: techstore-apps
+rules:
+  - apiGroups: ['']
+    resources: [configmaps]
+    verbs: [create]
+  - apiGroups: ['']
+    resources: [configmaps]
+    resourceNames: [kong-declarative]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [kong]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kong-config
+  namespace: techstore-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kong-config
+subjects:
+  - kind: ServiceAccount
+    name: kong-config
+    namespace: techstore-apps
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kong-config
+  namespace: techstore-apps
+  labels:
+    techstore.dev/run-on-deploy: 'true'
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kong-config
+        techstore.dev/run-on-deploy: 'true'
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: kong-config
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Espera a Keycloak, obtiene la clave y escribe /work/kong.yml.
+        - name: render
+          image: kong:3.9
+          command: [sh, /kong/docker-entrypoint.sh]
+          env:
+            - name: KONG_RENDER_ONLY
+              value: /work/kong.yml
+            - name: KEYCLOAK_INTERNAL_HOST
+              value: keycloak
+            - name: KEYCLOAK_INTERNAL_PORT
+              value: '8443'
+            - name: KEYCLOAK_REALM
+              value: techstore
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: KEYCLOAK_ISSUER }
+            - name: CORS_ORIGINS
+              valueFrom:
+                configMapKeyRef: { name: techstore-public, key: PUBLIC_URL }
+            - name: AUTH_RATE_LIMIT_PER_MINUTE
+              value: '20'
+            - name: GLOBAL_RATE_LIMIT_PER_MINUTE
+              value: '300'
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: template, mountPath: /kong, readOnly: true }
+            - { name: ca, mountPath: /etc/techstore/tls, readOnly: true }
+            - { name: work, mountPath: /work }
+      containers:
+        - name: publish
+          image: alpine/kubectl:1.35.0
+          command:
+            - sh
+            - -ec
+            - |
+              result="$(kubectl create configmap kong-declarative --from-file=kong.yml=/work/kong.yml \
+                --dry-run=client -o yaml | kubectl apply -f -)"
+              echo "{\"level\":\"info\",\"message\":\"$result\"}"
+              case "$result" in
+                *configured*) kubectl rollout restart deployment/kong ;;
+              esac
+          env:
+            - name: HOME
+              value: /work
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: work, mountPath: /work }
+      volumes:
+        - name: template
+          configMap:
+            name: kong-template
+        - name: ca
+          configMap:
+            name: techstore-ca
+        - name: work
+          emptyDir: {}

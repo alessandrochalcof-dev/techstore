@@ -1,0 +1,93 @@
+# Aplicaciones (namespace techstore-apps): Kong, los cinco servicios y los cuatro frontends web.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - certificates.yaml
+  - kong.yaml
+  - kong-config-job.yaml
+  - services.yaml
+  - frontends.yaml
+  - autoscaling.yaml
+
+configMapGenerator:
+  # Plantilla de la configuración DB-less y el script que la completa: los mismos de Compose.
+  - name: kong-template
+    namespace: techstore-apps
+    files:
+      - kong.yml=../../../../gateway/kong.yml
+      - docker-entrypoint.sh=../../../../gateway/docker-entrypoint.sh
+  # URLs públicas. Valores por defecto para PUBLIC_HOST=localhost; `make k8s-deploy` los reemplaza
+  # (behavior: merge) con los de PUBLIC_HOST y los puertos configurados.
+  - name: techstore-public
+    namespace: techstore-apps
+    literals:
+      - PUBLIC_URL=https://localhost
+      - KEYCLOAK_PUBLIC_URL=https://localhost:8180
+      - KEYCLOAK_ISSUER=https://localhost:8180/realms/techstore
+  # Configuración no secreta de los servicios (los mismos valores por defecto que .env.example).
+  # Al cambiar un valor cambia el sufijo del nombre y los Deployments se reinician solos.
+  - name: services-common
+    namespace: techstore-apps
+    literals:
+      - LOG_LEVEL=info
+      - RABBITMQ_EXCHANGE=techstore.events
+      # JWKS por la red interna (alias `keycloak` → techstore-identity); el `iss` es el público.
+      - KEYCLOAK_JWKS_URL=https://keycloak:8443/realms/techstore/protocol/openid-connect/certs
+      - KEYCLOAK_AUDIENCE=techstore-api
+      # PostgreSQL con TLS obligatorio, validando la CA y el nombre del host.
+      - DB_HOST=postgres.techstore-data.svc.cluster.local
+      - DB_PORT=5432
+      - DB_SSLMODE=verify-full
+      - DB_SSLROOTCERT=/etc/techstore/tls/ca.crt
+      # Las migraciones las aplican los Jobs de base/data/migrations.yaml.
+      - DB_MIGRATIONS_RUN=false
+      - TLS_CERT=/etc/techstore/tls/server.crt
+      - TLS_KEY=/etc/techstore/tls/server.key
+      # CA de TechStore para los clientes TLS: Go (SSL_CERT_FILE) y Node (NODE_EXTRA_CA_CERTS).
+      - SSL_CERT_FILE=/etc/techstore/tls/ca.crt
+      - NODE_EXTRA_CA_CERTS=/etc/techstore/tls/ca.crt
+      # Sin OTEL_EXPORTER_OTLP_ENDPOINT las trazas quedan apagadas hasta desplegar Jaeger.
+      - OTEL_METRICS_EXPORTER=none
+      - OTEL_LOGS_EXPORTER=none
+  - name: catalog-config
+    namespace: techstore-apps
+    literals:
+      - PORT=8080
+      - DB_NAME=catalog_db
+      - REDIS_ADDR=redis.techstore-data.svc.cluster.local:6379
+      - CACHE_TTL_SECONDS=300
+  - name: inventory-config
+    namespace: techstore-apps
+    literals:
+      - GRPC_PORT=50051
+      - GRPC_TLS_CERT=/etc/techstore/tls/server.crt
+      - GRPC_TLS_KEY=/etc/techstore/tls/server.key
+      - HTTP_PORT=8081
+      - DB_NAME=inventory_db
+      - RETRY_DELAYS=1s,5s,25s
+      - CATALOG_URL=https://catalog:8080
+  - name: order-config
+    namespace: techstore-apps
+    literals:
+      - PORT=3000
+      - DB_NAME=orders_db
+      - RETRY_DELAYS_MS=1000,5000,25000
+      - OUTBOX_POLL_MS=500
+      - INVENTORY_GRPC_URL=inventory:50051
+      - INVENTORY_GRPC_CA=/etc/techstore/tls/ca.crt
+      - CATALOG_URL=https://catalog:8080
+  - name: payment-config
+    namespace: techstore-apps
+    literals:
+      - PORT=3000
+      - DB_NAME=payments_db
+      - RETRY_DELAYS_MS=1000,5000,25000
+      - OUTBOX_POLL_MS=500
+      - PAYMENT_MAX_AMOUNT_CENTS=500000
+  - name: notification-config
+    namespace: techstore-apps
+    literals:
+      - PORT=3000
+      - RETRY_DELAYS_MS=1000,5000,25000
+      - SSE_HEARTBEAT_MS=15000

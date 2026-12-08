@@ -11,7 +11,7 @@ services:
     url: https://keycloak:8443/realms/${KEYCLOAK_REALM}/protocol/openid-connect/userinfo
     tls_verify: true
     ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
-    connect_timeout: 5000
+    connect_timeout: 2000
     read_timeout: 15000
     routes:
       - name: auth-me
@@ -32,7 +32,7 @@ services:
     url: https://catalog:8080
     tls_verify: true
     ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
-    connect_timeout: 5000
+    connect_timeout: 2000
     read_timeout: 15000
     routes:
       # Lectura pública: listado, búsqueda, categorías y detalle.
@@ -57,7 +57,7 @@ services:
     url: https://order:3000
     tls_verify: true
     ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
-    connect_timeout: 5000
+    connect_timeout: 2000
     read_timeout: 15000
     routes:
       - name: orders
@@ -76,7 +76,7 @@ services:
     url: https://notification:3000
     tls_verify: true
     ca_certificates: [8f1c2a4e-5b6d-4e7f-9a0b-1c2d3e4f5a6b]
-    connect_timeout: 5000
+    connect_timeout: 2000
     read_timeout: 3600000
     write_timeout: 3600000
     routes:

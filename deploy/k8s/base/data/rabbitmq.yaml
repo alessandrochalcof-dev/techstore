@@ -1,0 +1,151 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: rabbitmq
+spec:
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - name: amqps
+      port: 5671
+      targetPort: amqps
+    - name: metrics
+      port: 15691
+      targetPort: metrics
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-headless
+  namespace: techstore-data
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - name: amqps
+      port: 5671
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: techstore-data
+  annotations:
+    ignore-check.kube-linter.io/no-read-only-root-fs: 'RabbitMQ escribe su configuración y la cookie de Erlang fuera del volumen de datos'
+spec:
+  serviceName: rabbitmq-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rabbitmq
+        app.kubernetes.io/component: event-bus
+    spec:
+      # Una réplica con disco local: se fija al nodo server (ver docs/kubernetes.md).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      serviceAccountName: rabbitmq
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        # Solo se ajusta el dueño al crear el volumen: un chmod recursivo en cada arranque abriría
+        # al grupo ficheros que deben ser privados (PGDATA, cookie de Erlang) y el proceso no arrancaría.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:3.13-management-alpine
+          ports:
+            - name: amqps
+              containerPort: 5671
+            - name: metrics
+              containerPort: 15691
+          startupProbe:
+            exec:
+              command: [rabbitmq-diagnostics, -q, check_running]
+            periodSeconds: 10
+            timeoutSeconds: 15
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              # El listener amqps acepta conexiones (la UI de gestión solo escucha en loopback).
+              command: [rabbitmq-diagnostics, -q, check_port_listener, '5671']
+            periodSeconds: 30
+            timeoutSeconds: 15
+          livenessProbe:
+            exec:
+              command: [rabbitmq-diagnostics, -q, ping]
+            periodSeconds: 30
+            timeoutSeconds: 15
+            failureThreshold: 4
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: '1', memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+            - { name: tls, mountPath: /etc/rabbitmq/tls, readOnly: true }
+            # Un fichero por montaje (subPath): RabbitMQ importa todo lo que haya en el directorio y
+            # un volumen montado entero incluye los enlaces internos de Kubernetes (..data).
+            - name: definitions
+              mountPath: /etc/rabbitmq/definitions/00-users.json
+              subPath: 00-users.json
+              readOnly: true
+            - name: definitions
+              mountPath: /etc/rabbitmq/definitions/10-topology.json
+              subPath: 10-topology.json
+              readOnly: true
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/20-techstore.conf
+              subPath: rabbitmq.conf
+              readOnly: true
+            - name: config
+              mountPath: /etc/rabbitmq/enabled_plugins
+              subPath: enabled_plugins
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: rabbitmq-tls
+            defaultMode: 0440
+        - name: config
+          configMap:
+            name: rabbitmq-config
+        # Usuario (Secret generado en el despliegue) + topología (ConfigMap del repo).
+        - name: definitions
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: rabbitmq-definitions-users
+              - configMap:
+                  name: rabbitmq-topology
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 1Gi

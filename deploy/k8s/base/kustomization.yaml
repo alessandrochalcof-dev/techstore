@@ -1,0 +1,61 @@
+# Base común a todos los entornos. No se aplica directamente: se usa desde overlays/dev o overlays/lite.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespaces.yaml
+  - serviceaccounts.yaml
+  - network-policies.yaml
+  - data
+  - identity
+  - apps
+  - edge
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: techstore
+      app.kubernetes.io/managed-by: kustomize
+
+# Común a todos los Deployments (todos son sin estado; los datos van en StatefulSets):
+# - actualización sin caída: primero arranca el pod nuevo (maxSurge 1) y solo cuando está Ready se
+#   retira uno viejo (maxUnavailable 0);
+# - caída de un nodo: Kubernetes espera por defecto 5 minutos antes de desalojar los pods de un
+#   nodo NotReady o inalcanzable. Aquí son 30 s, para que se reprogramen pronto en otro nodo.
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: todos
+      spec:
+        strategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 1
+            maxUnavailable: 0
+        template:
+          spec:
+            tolerations:
+              - key: node.kubernetes.io/not-ready
+                operator: Exists
+                effect: NoExecute
+                tolerationSeconds: 30
+              - key: node.kubernetes.io/unreachable
+                operator: Exists
+                effect: NoExecute
+                tolerationSeconds: 30
+  # Apagado sin cortes: al retirar un pod, Kubernetes le envía SIGTERM a la vez que lo quita de
+  # los Endpoints, y durante unos segundos aún le llegan peticiones. Con esta pausa (acción
+  # `sleep` nativa, no necesita binarios en la imagen) el pod sigue atendiendo 10 s y después
+  # recibe SIGTERM. El contenedor 0 es siempre el principal.
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/lifecycle
+        value:
+          preStop:
+            sleep:
+              seconds: 10

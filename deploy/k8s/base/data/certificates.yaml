@@ -1,0 +1,50 @@
+# Certificados de servidor emitidos por cert-manager con la CA de desarrollo (ClusterIssuer
+# techstore-ca). Cada Secret trae tls.crt, tls.key y ca.crt. Los SAN cubren el nombre corto del
+# Service (mismo namespace) y los nombres completos (desde otros namespaces).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: postgres-tls
+  namespace: techstore-data
+spec:
+  secretName: postgres-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - postgres
+    - postgres.techstore-data
+    - postgres.techstore-data.svc
+    - postgres.techstore-data.svc.cluster.local
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: rabbitmq-tls
+  namespace: techstore-data
+spec:
+  secretName: rabbitmq-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - rabbitmq
+    - rabbitmq.techstore-data
+    - rabbitmq.techstore-data.svc
+    - rabbitmq.techstore-data.svc.cluster.local
+    - localhost
+  ipAddresses: ['127.0.0.1']
+  issuerRef:
+    kind: ClusterIssuer
+    name: techstore-ca

@@ -1,0 +1,741 @@
+# GENERADO por deploy/k8s/tools/netpol.py a partir de la matriz de flujos: no editar a mano.
+# Flujos que añade la observabilidad: Prometheus → /metrics de cada componente, exporters,
+# Alertmanager → alert-logger y Grafana → Prometheus. Se suman a las políticas de base.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alert-logger-observability
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alert-logger
+  policyTypes: [Ingress]
+  ingress:
+    # Alertmanager → webhook alert-logger
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-observability
+  namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: los pods los crea el chart kube-prometheus-stack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → Alertmanager (alertas y métricas)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9093
+        - protocol: TCP
+          port: 8080
+  egress:
+    # Alertmanager → webhook alert-logger
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alert-logger
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-observability
+  namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: los pods los crea el chart kube-prometheus-stack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → métricas de Grafana
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    # Grafana → Prometheus (consultas)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+    # Grafana (sidecars), kube-state-metrics y operador → API
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kube-prometheus-stack-prometheus-operator-observability
+  namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: los pods los crea el chart kube-prometheus-stack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → métricas del operador
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 10250
+    # API server → webhook de admisión del operador
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 10250
+  egress:
+    # Grafana (sidecars), kube-state-metrics y operador → API
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kube-state-metrics-observability
+  namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: los pods los crea el chart kube-prometheus-stack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → kube-state-metrics
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # Grafana (sidecars), kube-state-metrics y operador → API
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-observability
+  namespace: monitoring
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: los pods los crea el chart kube-prometheus-stack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → sí mismo
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 8080
+    # Grafana → Prometheus (consultas)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - protocol: TCP
+          port: 9090
+  egress:
+    # Prometheus → /metrics de Catalog
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: catalog
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Prometheus → /metrics de Inventory
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 8081
+    # Prometheus → /metrics de los servicios NestJS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: order
+      ports:
+        - protocol: TCP
+          port: 3000
+    # Prometheus → /metrics de los servicios NestJS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: payment
+      ports:
+        - protocol: TCP
+          port: 3000
+    # Prometheus → /metrics de los servicios NestJS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
+      ports:
+        - protocol: TCP
+          port: 3000
+    # Prometheus → Status API de Kong
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-apps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+      ports:
+        - protocol: TCP
+          port: 8100
+    # Prometheus → métricas de Keycloak
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 9000
+    # Prometheus → métricas de RabbitMQ
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 15691
+    # Prometheus → postgres-exporter
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres-exporter
+      ports:
+        - protocol: TCP
+          port: 9187
+    # Prometheus → redis-exporter
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis-exporter
+      ports:
+        - protocol: TCP
+          port: 9121
+    # Prometheus → exporter del WAF
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf
+      ports:
+        - protocol: TCP
+          port: 9113
+    # Prometheus → waf-log-exporter
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: techstore-edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf-log-exporter
+      ports:
+        - protocol: TCP
+          port: 9114
+    # Prometheus → Alertmanager (alertas y métricas)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - protocol: TCP
+          port: 9093
+        - protocol: TCP
+          port: 8080
+    # Prometheus → métricas de Grafana
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - protocol: TCP
+          port: 3000
+    # Prometheus → kube-state-metrics
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kube-state-metrics
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Prometheus → métricas del operador
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+      ports:
+        - protocol: TCP
+          port: 10250
+    # Prometheus → sí mismo
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 8080
+    # Prometheus → kubelet y node-exporter de cada nodo
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 10250
+        - protocol: TCP
+          port: 9100
+    # Prometheus → API (descubrimiento de targets)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: catalog-observability
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: catalog
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → /metrics de Catalog
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory-observability
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: inventory
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → /metrics de Inventory
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8081
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kong-observability
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kong
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → Status API de Kong
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8100
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notification-observability
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: notification
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → /metrics de los servicios NestJS
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-observability
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: order
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → /metrics de los servicios NestJS
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payment-observability
+  namespace: techstore-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: payment
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → /metrics de los servicios NestJS
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-observability
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes: [Ingress]
+  ingress:
+    # postgres-exporter → PostgreSQL
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres-exporter
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-exporter-observability
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres-exporter
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → postgres-exporter
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9187
+  egress:
+    # postgres-exporter → PostgreSQL
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rabbitmq-observability
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → métricas de RabbitMQ
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 15691
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-observability
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  policyTypes: [Ingress]
+  ingress:
+    # redis-exporter → Redis
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis-exporter
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-exporter-observability
+  namespace: techstore-data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis-exporter
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → redis-exporter
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9121
+  egress:
+    # redis-exporter → Redis
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-observability
+  namespace: techstore-edge
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: waf
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Prometheus → exporter del WAF
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9113
+  egress:
+    # WAF → waf-log-exporter (syslog)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf-log-exporter
+      ports:
+        - protocol: UDP
+          port: 5514
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-log-exporter-observability
+  namespace: techstore-edge
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: waf-log-exporter
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → waf-log-exporter
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9114
+    # WAF → waf-log-exporter (syslog)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: waf
+      ports:
+        - protocol: UDP
+          port: 5514
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-observability
+  namespace: techstore-identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: [Ingress]
+  ingress:
+    # Prometheus → métricas de Keycloak
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9000

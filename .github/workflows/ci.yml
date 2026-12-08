@@ -5,6 +5,11 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      k8s_smoke:
+        description: Levantar k3d en el runner y correr las pruebas de humo de Kubernetes
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -94,6 +99,97 @@ jobs:
           set: |
             *.cache-from=type=gha
             *.cache-to=type=gha,mode=max
+
+  # Vulnerabilidades HIGH y CRITICAL de las imágenes propias y de las de terceros que usan los
+  # manifiestos de Kubernetes (deploy/k8s/scripts/scan.sh, el mismo de `make k8s-scan`). Falla
+  # si una imagen propia tiene una CRITICAL con arreglo publicado. Trivy va fijado por digest.
+  scan:
+    name: Escaneo de imágenes (Trivy)
+    needs: [images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - uses: docker/setup-buildx-action@v3
+      - run: cp .env.example infra/.env
+      # Las mismas imágenes del job anterior (desde la caché), cargadas en Docker con el tag `ci`.
+      - uses: docker/bake-action@v6
+        with:
+          source: .
+          workdir: infra
+          files: docker-compose.yml
+          targets: catalog,inventory,order,payment,notification,shell,mfe-catalog,mfe-cart,mfe-orders
+          load: true
+          set: |
+            *.cache-from=type=gha
+            catalog.tags=techstore/catalog:ci
+            inventory.tags=techstore/inventory:ci
+            order.tags=techstore/order:ci
+            payment.tags=techstore/payment:ci
+            notification.tags=techstore/notification:ci
+            shell.tags=techstore/shell:ci
+            mfe-catalog.tags=techstore/mfe-catalog:ci
+            mfe-cart.tags=techstore/mfe-cart:ci
+            mfe-orders.tags=techstore/mfe-orders:ci
+      - run: IMAGE_TAG=ci bash deploy/k8s/scripts/scan.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy
+          path: deploy/k8s/.build/trivy/resumen.md
+
+  # Manifiestos de Kubernetes, sin clúster (deploy/k8s/scripts/validate.sh, el mismo de
+  # `make k8s-validate`): `kustomize build` de cada overlay, kubeconform contra los esquemas de la
+  # API y de los CRD, y kube-linter. También comprueba que las NetworkPolicies versionadas son las
+  # que genera la matriz de flujos.
+  k8s-manifests:
+    name: Manifiestos de Kubernetes (kustomize, kubeconform, kube-linter)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: NetworkPolicies al día con la matriz
+        run: |
+          python deploy/k8s/tools/netpol.py
+          git diff --exit-code -- deploy/k8s/base/network-policies.yaml deploy/k8s/components/observability/network-policies.yaml
+      - run: bash deploy/k8s/scripts/validate.sh
+
+  # Opcional y manual (Actions → CI → Run workflow → "k8s_smoke"): crea el clúster k3d en el
+  # runner, despliega el overlay dev y corre las pruebas de humo y de seguridad. Tarda unos 30
+  # minutos y necesita los 16 GB de los runners estándar, por eso no corre en cada push.
+  k8s-smoke:
+    name: Kubernetes en k3d (opcional)
+    if: github.event_name == 'workflow_dispatch' && inputs.k8s_smoke
+    needs: [k8s-manifests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      K3D_VERSION: v5.8.3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ env.NODE_VERSION }}', cache: pnpm }
+      - name: Instalar k3d
+        run: curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG="$K3D_VERSION" bash
+      - run: cp .env.example .env
+      - run: make certs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @techstore/e2e exec playwright install --with-deps chromium
+      - run: make k8s-up
+      - run: make k8s-build
+      - run: make k8s-deploy
+      - run: make k8s-test
+      - run: make k8s-security-check
+      - name: Estado del clúster si algo falla
+        if: failure()
+        run: |
+          make k8s-status || true
+          kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -50 || true
 
   e2e:
     name: E2E (stack completo con docker compose)

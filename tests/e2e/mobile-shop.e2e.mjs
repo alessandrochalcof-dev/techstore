@@ -7,6 +7,7 @@ import { CLIENT, PLATFORM, mobileLogin } from './mobile.mjs';
 import { productInStock } from './stock.mjs';
 
 const API = process.env.E2E_API_URL ?? 'https://localhost/api';
+// E2E_PROMETHEUS_URL=off: sin Prometheus (clúster de k3d antes de desplegar la observabilidad).
 const PROMETHEUS = process.env.E2E_PROMETHEUS_URL ?? 'http://localhost:9090';
 const LOW_STOCK_SKU = 'GAM-SNY-PS5-SLIM'; // sembrado con 1 unidad (make seed)
 
@@ -141,28 +142,32 @@ describe('App móvil: tienda (catálogo, checkout y pedidos en vivo)', () => {
     assert.equal(inQuery.status, 401);
   });
 
-  it(`Prometheus tiene tráfico y pedidos con client_platform="${PLATFORM}"`, async () => {
-    const query = async (q) => {
-      const r = await fetch(`${PROMETHEUS}/api/v1/query?query=${encodeURIComponent(q)}`);
-      return (await r.json()).data.result;
-    };
-    await waitFor(
-      async () =>
-        (await query(`sum(techstore_http_requests_total{client_platform="${PLATFORM}"}) > 0`))
-          .length
-          ? true
-          : undefined,
-      `techstore_http_requests_total ${PLATFORM}`,
-      60000,
-    );
-    await waitFor(
-      async () =>
-        (await query(`sum(techstore_orders_created_total{client_platform="${PLATFORM}"}) > 0`))
-          .length
-          ? true
-          : undefined,
-      `techstore_orders_created_total ${PLATFORM}`,
-      60000,
-    );
-  });
+  it(
+    `Prometheus tiene tráfico y pedidos con client_platform="${PLATFORM}"`,
+    { skip: PROMETHEUS === 'off' },
+    async () => {
+      const query = async (q) => {
+        const r = await fetch(`${PROMETHEUS}/api/v1/query?query=${encodeURIComponent(q)}`);
+        return (await r.json()).data.result;
+      };
+      await waitFor(
+        async () =>
+          (await query(`sum(techstore_http_requests_total{client_platform="${PLATFORM}"}) > 0`))
+            .length
+            ? true
+            : undefined,
+        `techstore_http_requests_total ${PLATFORM}`,
+        60000,
+      );
+      await waitFor(
+        async () =>
+          (await query(`sum(techstore_orders_created_total{client_platform="${PLATFORM}"}) > 0`))
+            .length
+            ? true
+            : undefined,
+        `techstore_orders_created_total ${PLATFORM}`,
+        60000,
+      );
+    },
+  );
 });

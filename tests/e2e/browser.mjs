@@ -5,9 +5,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const CERTS = ['waf', 'keycloak'].map((name) =>
-  fileURLToPath(new URL(`../../infra/certs/${name}/tls.crt`, import.meta.url)),
-);
+// En Compose son los de infra/certs; en el clúster (make k8s-test) los emite cert-manager y la
+// lista de ficheros PEM llega en E2E_BROWSER_CERTS (separados por comas).
+const CERTS = process.env.E2E_BROWSER_CERTS
+  ? process.env.E2E_BROWSER_CERTS.split(',')
+  : ['waf', 'keycloak'].map((name) =>
+      fileURLToPath(new URL(`../../infra/certs/${name}/tls.crt`, import.meta.url)),
+    );
 
 function spkiHash(file) {
   const cert = new X509Certificate(readFileSync(file));

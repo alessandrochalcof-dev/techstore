@@ -1,6 +1,6 @@
 # Reporte final — TechStore
 
-Estado al cierre de la fase F (Prometheus + app móvil), sobre la migración de seguridad
+Estado al cierre de la fase F (Prometheus + app móvil) y de la fase K (Kubernetes, al final), sobre la migración de seguridad
 (Keycloak + TLS + WAF). Verificación desde cero (`make clean && make certs && make up && make seed`;
 `make down -v` no sirve porque make toma `-v` como `--version`):
 
@@ -79,3 +79,101 @@ Estado al cierre de la fase F (Prometheus + app móvil), sobre la migración de 
 - **Retención de Prometheus**: 7 días en un volumen local (`prometheus_data`); sin almacenamiento remoto ni
   alta disponibilidad de Prometheus/Alertmanager.
 - **CI**: se dispara en `push` a `main`/`master`, en pull requests y a mano (`workflow_dispatch`).
+
+## Kubernetes (k3d)
+
+Cierre de la fase K (rama `feat/kubernetes`): el mismo sistema desplegado en un clúster k3d de 3
+nodos. Guía completa, diagramas y resultados medidos en [kubernetes.md](kubernetes.md).
+
+Verificación desde cero del 2026-12-07 sobre el commit que se fusiona, en una laptop con Windows 11
+y Docker Desktop (WSL2, ~11,5 GiB), overlay `dev`:
+
+```bash
+make k8s-down && make k8s-up && make k8s-build && make k8s-deploy && make k8s-test
+make k8s-security-check && make k8s-data-test && make k8s-edge-test && make k8s-monitor-test
+make k8s-demo-rollout && make k8s-demo-failover && make k8s-demo-hpa
+```
+
+| Comprobación                                                                                                                     | Resultado    |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `make k8s-down`, `k8s-up`, `k8s-build`, `k8s-deploy` (clúster nuevo, todo desplegado)                                            | ✅           |
+| `make k8s-test`: pods sanos y endurecidos, entrada, saga, réplicas, app móvil y Playwright                                       | ✅           |
+| `make k8s-security-check`: NetworkPolicies con pods temporales, sin root, sin `:latest`, RBAC, Secrets                           | ✅           |
+| `make k8s-data-test`: TLS verificado en PostgreSQL, RabbitMQ y Redis; rechazo sin la CA                                          | ✅           |
+| `make k8s-edge-test`: HTTP → HTTPS, cabeceras, login PKCE, 401 sin token, 403 del WAF                                            | ✅           |
+| `make k8s-monitor-test`: targets en `up` por HTTPS con la CA, reglas, dashboards con datos                                       | ✅           |
+| `make k8s-demo-rollout`: 159 compras durante la actualización y el rollback de Order, 0 errores                                  | ✅           |
+| `make k8s-demo-failover`: 118 de 136 compras aceptadas con un nodo detenido (18 fallidas)                                        | ✅           |
+| `make k8s-demo-hpa`: réplicas totales de 6 a 9 bajo carga y de vuelta a 6; 2637 pedidos creados y 1 error 5xx de 2693 peticiones | ✅           |
+| `make k8s-validate`: kustomize (3 variantes), kubeconform (560 recursos válidos), kube-linter (0 errores)                        | ✅           |
+| `make k8s-scan`: imágenes propias con 0 CRITICAL y 0 HIGH                                                                        | ✅ (paso K6) |
+
+Detalle de la caída de un nodo en esta ejecución: nodo detenido en el segundo 16 del bucle · NotReady en el 45 · réplicas completas en el 92.
+
+| Fase                         | Resultado                 |
+| ---------------------------- | ------------------------- |
+| Hasta detectar el nodo caído | 11 aceptadas, 18 fallidas |
+| Mientras se recrean los pods | 47 aceptadas, 0 fallidas  |
+| Con las réplicas completas   | 45 aceptadas, 0 fallidas  |
+
+Estado final de los pedidos de esa demo: `{"CONFIRMED":118}`.
+
+No verificado en esta pasada: `make k8s-alert-test` (probado en el paso K5), el overlay `lite`
+desplegado (solo se valida su `kustomize build`), el modo LAN (`PUBLIC_HOST` con una IP), la caída
+del nodo server y el job `k8s-smoke` en GitHub Actions.
+
+### Requisito del docente → dónde se cumple (Kubernetes)
+
+| Requisito                    | Dónde se cumple                                                                                                                                                                                              | Cómo se prueba                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| **Kubernetes**               | Clúster k3d de 1 server + 2 agents (`deploy/k8s/scripts/cluster.sh`); manifiestos Kustomize en `deploy/k8s/base` con overlays `dev` y `lite`; Deployments, StatefulSets, Jobs, PDB y sondas                  | `make k8s-up k8s-build k8s-deploy k8s-test`; `make k8s-validate` (también en CI)    |
+| **Ingress**                  | `deploy/k8s/base/edge/ingress.yaml`: Ingress de Traefik con TLS (`edge-tls`), 80 → HTTPS, reintento y `ServersTransport` que valida al WAF con la CA; entrypoint propio para Keycloak                        | `make k8s-edge-test`                                                                |
+| **Autoescalado**             | `deploy/k8s/base/apps/autoscaling.yaml`: HPA por CPU para Order, Catalog y Kong (mínimo 2, `behavior` con estabilización); metrics-server de k3s; alerta `HPAMaxedOut`                                       | `make k8s-demo-hpa`                                                                 |
+| **NetworkPolicies**          | `deploy/k8s/tools/netpol.py` (matriz) → `base/network-policies.yaml` y `components/observability/network-policies.yaml`: denegar todo + DNS + un permiso por flujo                                           | `make k8s-security-check` (pods temporales); `make k8s-netpol-test` (el CNI aplica) |
+| **Prometheus en el clúster** | kube-prometheus-stack (versión fijada) en `monitoring`; `components/observability`: ServiceMonitors con TLS y la CA, PrometheusRules (las de Compose más 4 de Kubernetes), dashboards como ConfigMaps        | `make k8s-monitor-test`; `make k8s-alert-test`                                      |
+| **WAF**                      | `deploy/k8s/base/edge/waf.yaml`: la misma imagen, plantilla y reglas que Compose (ModSecurity + OWASP CRS en bloqueo), 2 réplicas; todo el tráfico del Ingress pasa por él                                   | `make k8s-edge-test` (SQLi y XSS → 403); política de red: solo el Ingress llega     |
+| **TLS**                      | cert-manager con la CA de TechStore (`base/*/certificates.yaml`): un certificado por componente; TLS verificado en cada salto, incluidos PostgreSQL (`verify-full`), RabbitMQ (amqps), Redis, gRPC y scrapes | `make k8s-data-test`; `make k8s-edge-test`; sin ningún `insecureSkipVerify`         |
+| **Keycloak**                 | `deploy/k8s/base/identity/keycloak.yaml`: el mismo realm importado, `keycloak_db` en PostgreSQL, publicado por su entrypoint (8180) para conservar el `iss`; Kong recibe la clave por el Job `kong-config`   | `make k8s-edge-test` (login PKCE, `iss`, 401); Playwright en `make k8s-test`        |
+| Seguridad del clúster        | Pod Security `restricted`, una ServiceAccount sin token por componente, Secrets generados al desplegar, Trivy                                                                                                | `make k8s-security-check`; `make k8s-scan`                                          |
+| Actualización y resiliencia  | `maxSurge: 1` / `maxUnavailable: 0`, `preStop`, tolerations de 30 s, 2 réplicas repartidas                                                                                                                   | `make k8s-demo-rollout`; `make k8s-demo-failover`                                   |
+
+### Qué quedó simulado (Kubernetes)
+
+- **El clúster**: k3d ejecuta los tres «nodos» como contenedores de Docker en una sola máquina. Sirve
+  para demostrar reparto, reprogramación y políticas, pero una avería de la laptop los tumba a
+  todos. La «caída de un nodo» es un `docker stop` de un contenedor.
+- **El balanceador**: el contenedor `serverlb` de k3d hace de balanceador externo; no hay un
+  LoadBalancer de nube ni DNS público. Se entra por `localhost` o por la IP de la laptop.
+- **El almacenamiento**: `local-path` es un directorio del nodo, no un disco replicado.
+- **La nueva versión de la demo de rollout**: es la misma imagen con otro tag. El rolling update es
+  real; el cambio de código, no.
+- **La carga del HPA**: k6 desde la misma máquina, con pagos rechazados para no agotar el stock.
+- **Certificados**: cert-manager emite con la CA local de desarrollo, no con una CA pública.
+- Sigue simulado lo de las fases anteriores: pagos, correo y destino de las alertas.
+
+### Limitaciones conocidas (Kubernetes)
+
+- **Datos sin alta disponibilidad**: PostgreSQL, RabbitMQ y Redis tienen una réplica y un volumen
+  local en el nodo server. Si ese nodo cae, la tienda se detiene hasta que vuelve.
+- **Un solo plano de control**: sin el server no se reprograma nada ni escala el HPA.
+- **Piezas de una réplica**: Keycloak, Traefik, CoreDNS y metrics-server. Si cae su nodo hay una
+  interrupción parcial (sin Keycloak, los pods recién creados responden 401 unos 2 minutos). La
+  demo de caída evita ese nodo.
+- **Ventana de detección**: durante unos 20 s tras caer un nodo fallan algunas compras (entre 6 y
+  16 en las pruebas), porque el salto WAF → Kong no reintenta. Los 20 s son un valor de
+  demostración (`node-monitor-grace-period`); en producción sería más conservador.
+- **Rate limiting de Kong**: ve la IP de los pods del WAF, no la del cliente, y cada réplica
+  lleva su cuenta: actúa como un límite global aproximado.
+- **Imágenes de terceros con vulnerabilidades**: Keycloak 26.4.7 (9 CRITICAL), RabbitMQ 3.13,
+  `alpine/kubectl` y varios exporters. Están documentadas con la actualización recomendada, pero
+  no se han cambiado de versión. `owasp/modsecurity-crs:nginx-alpine` es un tag móvil.
+- **Secrets sin cifrar en reposo** en etcd; la mejora es el cifrado de k3s y Sealed Secrets o SOPS.
+- **Credenciales de demostración**: con el `.env` de ejemplo, cinco credenciales usan el valor de
+  `.env.example` (`make k8s-security-check` lo avisa).
+- **Sin trazas**: Jaeger no se despliega en el clúster.
+- **Escalado bajo carga**: en la demo del HPA hubo 1 respuesta 5xx entre 2693 peticiones mientras
+  se añadían réplicas; no se investigó.
+- **HPA solo por CPU**: el arranque de un proceso Node puede añadir réplicas de más durante unos
+  minutos tras un despliegue.
+- **No probado**: overlay `lite` desplegado, modo LAN, caída del nodo server y el job `k8s-smoke`
+  de GitHub Actions.

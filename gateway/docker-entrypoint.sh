@@ -15,11 +15,13 @@ CA_FILE=/etc/techstore/tls/ca.crt
 # GET /realms/<realm> por HTTPS devuelve `public_key` (SubjectPublicKeyInfo en base64) de la
 # clave RS256 activa. La imagen de Kong no trae cliente HTTPS para scripts: se usa openssl
 # s_client validando la CA local y el nombre del host (HTTP/1.0: respuesta sin chunked).
-# Se reintenta mientras Keycloak arranca. El PEM queda con "\n" escapados para ir en una
+# Se reintenta mientras Keycloak arranca; cada intento tiene un tope de tiempo, porque una
+# conexión que la red descarta (p. ej. una NetworkPolicy aún sin programar para un pod recién
+# creado) dejaría a s_client esperando para siempre. El PEM queda con "\n" escapados para ir en una
 # cadena YAML entre comillas dobles.
 fetch_realm() {
   printf 'GET /realms/%s HTTP/1.0\r\nHost: %s\r\n\r\n' "$KEYCLOAK_REALM" "$KEYCLOAK_INTERNAL_HOST" |
-    openssl s_client -quiet -connect "$KEYCLOAK_INTERNAL_HOST:$KEYCLOAK_INTERNAL_PORT" \
+    timeout 15 openssl s_client -quiet -connect "$KEYCLOAK_INTERNAL_HOST:$KEYCLOAK_INTERNAL_PORT" \
       -servername "$KEYCLOAK_INTERNAL_HOST" -verify_hostname "$KEYCLOAK_INTERNAL_HOST" \
       -CAfile "$CA_FILE" -verify_return_error 2>/dev/null
 }
@@ -48,7 +50,11 @@ TECHSTORE_CA_PEM="$(perl -0pe 's/\s+\z//; s/\n/\\n/g' "$CA_FILE")"
 export TECHSTORE_CA_PEM
 echo '{"level":"info","message":"clave pública RS256 del realm cargada desde Keycloak"}'
 
+# KONG_RENDER_ONLY=<ruta>: solo genera la configuración y termina. Lo usa el Job de Kubernetes
+# que la publica como ConfigMap para el Deployment de Kong (deploy/k8s/base/apps/kong.yaml).
+OUT="${KONG_RENDER_ONLY:-/tmp/kong.yml}"
 perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : die "Variable no definida: $1\n"/ge' \
-  /kong/kong.yml > /tmp/kong.yml
+  /kong/kong.yml > "$OUT"
+[ -z "${KONG_RENDER_ONLY:-}" ] || exit 0
 export KONG_DECLARATIVE_CONFIG=/tmp/kong.yml
 exec /docker-entrypoint.sh kong docker-start

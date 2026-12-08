@@ -1,0 +1,107 @@
+# Pods temporales de `make k8s-security-check`: intentan conexiones TCP con `nc` para comprobar
+# las NetworkPolicies desde dentro. Cumplen el nivel `restricted`; se borran al terminar.
+# 1) Pod de techstore-apps sin permiso: su etiqueta no figura en ninguna política.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: security-probe
+  namespace: techstore-apps
+  labels:
+    app.kubernetes.io/name: security-probe
+    techstore.dev/component: security-probe
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 0
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: probe
+      image: postgres:16-alpine
+      command: [sleep, '900']
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { cpu: 100m, memory: 64Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+---
+# 2) Control positivo: con la etiqueta de un Job de migración (que sí tiene permiso) la misma
+# conexión a PostgreSQL pasa. Demuestra que el bloqueo lo decide la política, no un fallo de red.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: security-probe-allowed
+  namespace: techstore-data
+  labels:
+    app.kubernetes.io/name: migrate-catalog
+    techstore.dev/component: security-probe
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 0
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: probe
+      image: postgres:16-alpine
+      command: [sleep, '900']
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { cpu: 100m, memory: 64Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+---
+# 3) Pod ajeno: namespace propio, sin ninguna NetworkPolicy que le limite la salida.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: security-probe
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: security-probe
+  namespace: security-probe
+  labels:
+    app.kubernetes.io/name: security-probe
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 0
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: probe
+      image: postgres:16-alpine
+      command: [sleep, '900']
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { cpu: 100m, memory: 64Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]

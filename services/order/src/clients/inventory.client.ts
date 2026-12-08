@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import { AppConfig, CONFIG } from '../config';
@@ -25,7 +25,7 @@ export const INVENTORY_PROTO = require.resolve('@techstore/contracts/proto/inven
 
 /** Cliente gRPC de InventoryService (llamada síncrona del flujo de compra). */
 @Injectable()
-export class InventoryClient implements OnModuleDestroy {
+export class InventoryClient implements OnModuleInit, OnModuleDestroy {
   private readonly client: grpc.Client & { CheckStock: CheckStockFn };
 
   constructor(@Inject(CONFIG) config: AppConfig) {
@@ -48,6 +48,15 @@ export class InventoryClient implements OnModuleDestroy {
       config.inventoryGrpcUrl,
       credentials,
     ) as unknown as InventoryClient['client'];
+  }
+
+  /**
+   * Abre el canal (DNS, TCP y TLS) antes de que el servicio empiece a escuchar: sin esto la
+   * conexión se establece con la primera compra, que puede agotar su plazo de 3 s en un proceso
+   * recién arrancado. Si Inventory no responde a tiempo el servicio arranca igual.
+   */
+  onModuleInit(): Promise<void> {
+    return new Promise((resolve) => this.client.waitForReady(Date.now() + 5000, () => resolve()));
   }
 
   /** `accessToken`: el token de Keycloak del usuario; Inventory lo exige en cada llamada gRPC. */

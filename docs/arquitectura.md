@@ -407,4 +407,62 @@ erDiagram
 - **Salud**: cada servicio expone `/health` (BD y broker) usado por los healthchecks de Compose;
   `make up` espera a que todo esté sano.
 - **Escalado**: los servicios son sin estado (salvo las conexiones SSE) y se pueden replicar con
-  `docker compose up --scale <servicio>=N` (ver README).
+  `docker compose up --scale <servicio>=N` (ver README). En Kubernetes lo hace un HPA (sección 6).
+
+## 6. Despliegue en Kubernetes
+
+La arquitectura lógica no cambia: Kubernetes sustituye a Compose como plataforma. Las mismas
+imágenes, `gateway/kong.yml`, la plantilla del WAF y el realm de Keycloak se despliegan en un
+clúster k3d de 3 nodos con Kustomize (`deploy/k8s`). Detalle, diagramas por capa y resultados
+medidos en [kubernetes.md](kubernetes.md).
+
+```mermaid
+flowchart LR
+  user["Navegador · app móvil"] --> lb["Balanceador de k3d<br/>80 · 443 · 8180"]
+  lb --> ing["Traefik (Ingress)<br/>TLS público · 80 → HTTPS"]
+
+  subgraph edge["ns techstore-edge"]
+    waf["WAF ×2"]
+  end
+  subgraph apps["ns techstore-apps"]
+    kong["Kong ×2–3 · HPA"]
+    front["shell + 3 microfrontends ×2"]
+    svcs["catalog · order (HPA ×2–4)<br/>inventory · payment · notification ×2"]
+  end
+  subgraph identity["ns techstore-identity"]
+    kc["Keycloak"]
+  end
+  subgraph data["ns techstore-data (nodo server)"]
+    pg[("PostgreSQL")]
+    mq{{"RabbitMQ"}}
+    rd[("Redis")]
+  end
+  subgraph mon["ns monitoring"]
+    obs["Prometheus · Alertmanager · Grafana"]
+  end
+
+  ing --> waf
+  ing -- ":8180" --> kc
+  waf --> front
+  waf --> kong --> svcs
+  svcs --> pg & mq & rd
+  svcs -. JWKS .-> kc
+  kc --> pg
+  obs -. "/metrics (HTTPS con la CA)" .-> edge & apps & identity & data
+```
+
+| Aspecto             | Docker Compose                                   | Kubernetes (k3d)                                                      |
+| ------------------- | ------------------------------------------------ | --------------------------------------------------------------------- |
+| Punto de entrada    | WAF publicado en 80/443                          | Ingress (Traefik) → WAF; el WAF sigue filtrando todo el tráfico       |
+| Certificados        | `infra/certs/generate.sh` (openssl)              | cert-manager con la misma CA; rotación automática                     |
+| Secretos            | `.env`                                           | Secrets generados al desplegar, nunca en el repositorio               |
+| Red interna         | Una red de Docker; puertos internos sin publicar | NetworkPolicies: todo denegado salvo la matriz de flujos              |
+| Réplicas y escalado | `--scale` manual                                 | Deployments con 2 réplicas repartidas y HPA por CPU                   |
+| Actualizaciones     | Recrear el contenedor                            | Rolling update sin caída y rollback                                   |
+| Fallos              | `restart: unless-stopped`                        | Sondas, reprogramación en otro nodo a los 30 s, PodDisruptionBudgets  |
+| Observabilidad      | Prometheus, Alertmanager, Grafana y Jaeger       | kube-prometheus-stack con las mismas reglas y dashboards (sin Jaeger) |
+| Migraciones y seed  | Al arrancar cada servicio / `make seed`          | Jobs en cada despliegue                                               |
+
+Lo que Kubernetes **no** resuelve aquí: PostgreSQL, RabbitMQ y Redis tienen una réplica con disco
+local y hay un solo nodo de plano de control. Qué sobrevive a la caída de un nodo y qué no, en
+[kubernetes.md](kubernetes.md#qué-sobrevive-a-la-caída-de-un-nodo-y-qué-no).

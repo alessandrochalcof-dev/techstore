@@ -1,0 +1,23 @@
+# Identidad (namespace techstore-identity): Keycloak. Los ficheros de fuera de deploy/k8s
+# requieren `kubectl kustomize --load-restrictor LoadRestrictionsNone` (lo hace k8s-deploy).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - certificates.yaml
+  - keycloak.yaml
+
+configMapGenerator:
+  # Realm importado al crear keycloak_db: el mismo JSON que usa Compose.
+  - name: keycloak-realm
+    namespace: techstore-identity
+    files:
+      - realm-techstore.json=../../../../infra/keycloak/realm-techstore.json
+  # URLs públicas. Valores por defecto para PUBLIC_HOST=localhost; `make k8s-deploy` los reemplaza
+  # (behavior: merge) con los de PUBLIC_HOST y los puertos configurados.
+  - name: techstore-public
+    namespace: techstore-identity
+    literals:
+      - PUBLIC_URL=https://localhost
+      - KEYCLOAK_PUBLIC_URL=https://localhost:8180
+      - KEYCLOAK_ISSUER=https://localhost:8180/realms/techstore

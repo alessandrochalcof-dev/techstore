@@ -21,7 +21,7 @@ export function typeOrmOptions(db: AppConfig['db']): DataSourceOptions {
       AddShippingAddress1764806400000,
       AddOutboxTraceContext1764892800000,
     ],
-    migrationsRun: true,
+    migrationsRun: db.migrationsRun ?? true,
     synchronize: false,
   };
 }
